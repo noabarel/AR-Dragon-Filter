@@ -1,0 +1,57 @@
+# Mac / Windows
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# env files
+.env
+*.env.local
+
+# dependencies (לעתיד אם יכנס npm)
+node_modules/
+
+# build output (לעתיד)
+dist/
+
+/.claude
+/AGENTS-local.md
+
+# Retired per-version folders: versions are now git tags (filter-vN, post-vN).
+# Kept on disk only for the renders and .blend files inside them.
+/netify Deploy*/
+/Post Production Route/versions/
+__pycache__/
+*.pyc
+
+# --- קבצים כבדים: נשארים ב-OneDrive, לא בגיט ---
+# הפרויקט של האנימטור והגיבויים
+/DragoNoa/
+/DragoNoa.rar
+/BU/
+*.rar
+*.zip
+*.blend
+*.blend1
+
+# מודלים שלא בשימוש בפילטר (dragon_animated.glb נשאר)
+/3DAssets/6618c243-d2e0-4c3f-8efd-89b15a774a2c/
+/3DAssets/RedDragonRig/
+/3DAssets/dragon_flying/
+/3DAssets/*.png
+
+# וידאו ותמונות של מסלול הפוסט (מקורות, plates, רנדרים, פריימי proxy)
+*.mov
+*.MOV
+*.mp4
+*.MP4
+*.mxf
+*.braw
+/Post Production Route/iPhoneShots/
+/Post Production Route/CameraShots/
+/Post Production Route/plates/
+/Post Production Route/renders/
+/Post Production Route/blender/
+/Post Production Route/director/frames/
+/Post Production Route/versions/*/renders/
+/Post Production Route/versions/*/blender/
+/Post Production Route/versions/*/director/frames/
