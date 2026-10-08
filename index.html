@@ -207,13 +207,25 @@
       ATTACK_EVERY:     1,     // stops between attacks
       FIRE_GAP:         0.02,  // × U — how close to the face it gets to fire
       FIRE_ANGLE:       20,    // ° — how far above/below level with the face it may fire from
-      FIRE_SPAWN_T:     26 / 96, // fraction of FireBreath at which the fireball leaves (frame 26 = jaw fully open); also the freeze length
+      FIRE_SPAWN_T:     26 / 96, // fraction of FireBreath where the freeze ends (frame 26 = jaw fully open)
       CLIP_FPS:         24,    // only used to show FIRE_SPAWN_T as a frame number
-      BREATH:           0.5,   // s it stays after spitting fire before flying on
+      FIRE_STOP_FRAME:  72,    // FireBreath frame where the breath ends (the fire starts at frame 24, as in the video)
+      BREATH:           0.5,   // s it stays after the breath ends, before flying on
       FIRE_ANIM_SPEED:  1.0,   // FireBreath playback rate
-      FIRE_SPEED:       1.1,   // × U per second
-      FIREBALL_SIZE:    0.03,  // × U, radius
-      FIREBALL_LIFE:    1.2,   // s
+
+      // fire — the animator's Blender balls (dragon_anim.py build_fire). Multipliers on the
+      // video's values (1 = exactly the video), except D_EMISSION, which is the value itself.
+      D_RATE:           0.5,   // balls per frame (video: 7)
+      D_LIFE:           0.85,  // ball lifetime (video: 16 frames)
+      D_SPEED:          1.05,  // ball speed (video: 0.07–0.1 units/frame)
+      D_SPREAD:         1,     // scatter around the breath direction (video: gauss × 0.16)
+      D_SIZE:           1,     // ball size (video: 0.45–0.85 × (0.03 + 0.2·age^0.7) units)
+      D_RISE:           1,     // upward drift (video: 0.0015 · frames^1.6 units)
+      D_EMISSION:       3.5,   // emission strength — how much of the colour ramp clips to white/yellow
+      D_LIGHT:          1,     // orange mouth light (video: 300 W ± 80 flicker)
+      FIRE_AIM:         1,     // 0 = breath exactly where the head points (video); 1 = turned to hit the face on average
+      FIRE_BLOOM:       true,  // the video's Fog Glow, as a soft halo behind the white/yellow balls
+      D_BLOOM:          1,     // bloom halo strength
 
       // facing
       CRUISE_YAW:       55,    // ° turned sideways toward the flight direction
@@ -419,7 +431,10 @@
     let flyAction = null;          // 'Fly' clip — everything except attacks
     let fireAction = null;         // 'FireBreath' clip — WINDUP/BREATH
     let modelRoot = null;
-    let jawBone = null;            // fireball spawn point
+    let jawBone = null;            // the fire starts 90% along it
+    let headBone = null;           // 'bone_5' — the breath follows its rotation
+    const qRestInv = new THREE.Quaternion(); // inverse of the head's rest orientation (model space)
+    let holderScale = 1;           // model (Blender) units → dragonGroup units
     const modelMaterials = [];
     const skinnedMeshes = [];      // their animated vertices give the dragon's exact on-screen outline
 
@@ -428,6 +443,11 @@
       (gltf) => {
         modelRoot = gltf.scene;
         mixer = new THREE.AnimationMixer(modelRoot);
+
+        // the head's rest orientation, before any pose is applied — for the breath direction
+        headBone = modelRoot.getObjectByName('bone_5');
+        modelRoot.updateMatrixWorld(true);
+        if (headBone) relQuat(headBone, qRestInv).invert();
         const flyClip  = THREE.AnimationClip.findByName(gltf.animations, 'Fly');
         const fireClip = THREE.AnimationClip.findByName(gltf.animations, 'FireBreath');
 
@@ -466,6 +486,7 @@
 
         const modelHolder = new THREE.Group();
         modelHolder.scale.setScalar(1 / size.x);
+        holderScale = 1 / size.x;
         modelHolder.add(modelRoot);
         orientGroup.remove(placeholder);
         orientGroup.add(modelHolder);
@@ -694,13 +715,14 @@
       return { yaw, pitch };
     }
 
-    // Where the attack is in FireBreath — the clip's own time, so the fireball
-    // leaves on the exact frame. Before the model loads: time spent attacking.
+    // Where the attack is in FireBreath — the clip's own time, so the freeze and the
+    // breath end on exact frames. Before the model loads: time spent attacking.
     const fireClipTime = () => (fireAction ? fireAction.time : D.attackT * CFG.FIRE_ANIM_SPEED);
 
     function startAttack() {
       D.state = 'WINDUP';
       D.attackT = 0;
+      fireFrameSeen = -1;
       crossfade(flyAction, fireAction);
     }
 
@@ -762,23 +784,28 @@
           if (steer(a.x, a.y, speed * 1.3, dt) < ARRIVE * u) startAttack();
           break;
         }
-        case 'WINDUP': { // the freeze before the fireball: FireBreath frames 0 → FIRE_SPAWN_T
+        case 'WINDUP': { // the freeze: FireBreath frames 0 → FIRE_SPAWN_T (rear back, jaw opens)
           const a = attackSpot();
           D.tx = a.x; D.ty = a.y;
           steer(a.x, a.y, speed * 0.6, dt);
           D.attackT += dt;
           if (fireClipTime() >= CFG.FIRE_SPAWN_T * fireClipDuration()) {
-            spawnFireball();
             D.state = 'BREATH';
-            D.timer = CFG.BREATH;
+            D.breathEnded = false;
           }
           break;
         }
-        case 'BREATH': {
+        case 'BREATH': { // breathing fire until FIRE_STOP_FRAME, then BREATH seconds more
           steer(D.tx, D.ty, speed * 0.4, dt);
           D.attackT += dt;
-          D.timer -= dt;
-          if (D.timer <= 0) endAttack(face);
+          if (!D.breathEnded && fireClipTime() * 24 >= CFG.FIRE_STOP_FRAME) {
+            D.breathEnded = true;
+            D.timer = CFG.BREATH;
+          }
+          if (D.breathEnded) {
+            D.timer -= dt;
+            if (D.timer <= 0) endAttack(face);
+          }
           break;
         }
       }
@@ -885,49 +912,184 @@
       }
     }
 
-    // ── Fireballs ─────────────────────────────────────────────────
-    const fireballs = [];
-    const fireballGeo = new THREE.SphereGeometry(1, 8, 8); // shared, scaled per ball — never disposed
-    const fireOrigin = new THREE.Vector3();
+    // ── Fire: the animator's Blender balls (dragon_anim.py build_fire, number for number) ──
+    // Solid low-poly balls born at the mouth on FireBreath frames 24 → FIRE_STOP_FRAME, flying
+    // along the head's breath direction, growing, going white → yellow → orange and shrinking
+    // away. Everything is in the dragon's own (Blender) units and the clip's frames, so the fire
+    // keeps the video's proportions and timing at any DRAGON_SIZE. The cloud stays in the world
+    // and keeps drifting after the dragon flies on. Picked in the Dragon Fire Lab (option D,
+    // without the bloom halo — the video's Fog Glow wouldn't work over live video anyway).
+    const JAW_LEN = Math.hypot(0.93 - 0.775, 0.93 - 0.88);                // rig_common.add_jaw: HINGE → JAW_TIP
+    const BREATH_REST_DIR = new THREE.Vector3(0, -0.12, 1).normalize();   // Blender (0, -1, -0.12) in glTF axes
+    const FIRE_FIRST_FRAME = 24, BALLS_PER_FRAME = 7, BALL_LIFE_FRAMES = 16;
+    const BALL_RAMP = [[1.0, 0.85, 0.35], [1.0, 0.45, 0.05], [0.9, 0.15, 0.02], [0.25, 0.04, 0.01]];
+    const MOUTH_LIGHT_GAIN = 0.006; // Blender watts → this scene's light scale (tuned by eye in the Fire Lab)
+    const MAX_BALLS = 600;
 
-    function spawnFireball() {
-      // From the jaw's live, animated world position; without it, the snout side of the box.
-      if (jawBone) {
-        dragonGroup.updateMatrixWorld(true);
-        jawBone.getWorldPosition(fireOrigin);
-      } else {
-        fireOrigin.set(D.x + (Math.sign(D.yaw) || 1) * ext.r, D.y, 0);
-      }
-      const mat  = new THREE.MeshBasicMaterial({ color: 0xff6600, transparent: true, opacity: 1 });
-      const mesh = new THREE.Mesh(fireballGeo, mat);
-      mesh.scale.setScalar(CFG.FIREBALL_SIZE * U());
-      mesh.position.set(fireOrigin.x, fireOrigin.y, 0);
-      mesh.renderOrder = 500;
-      scene.add(mesh);
-      const dist = Math.hypot(head.x - fireOrigin.x, head.y - fireOrigin.y) || 1;
-      const v = CFG.FIRE_SPEED * U();
-      fireballs.push({
-        mesh, mat,
-        vx: (head.x - fireOrigin.x) / dist * v,
-        vy: (head.y - fireOrigin.y) / dist * v,
-        life: CFG.FIREBALL_LIFE, maxLife: CFG.FIREBALL_LIFE,
-      });
+    const easeB = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }; // dragon_anim.ease
+    const gauss = () => { let a = 0, b = 0; while (!a) a = Math.random(); while (!b) b = Math.random(); return Math.sqrt(-2 * Math.log(a)) * Math.cos(2 * Math.PI * b); };
+    const pxPerUnit = () => dragonGroup.scale.x * holderScale;
+    function ballRamp(t, out) { // build_fire color()
+      t = clamp(t, 0, 0.999) * (BALL_RAMP.length - 1);
+      const i = Math.floor(t), k = t - i;
+      for (let c = 0; c < 3; c++) out[c] = BALL_RAMP[i][c] * (1 - k) + BALL_RAMP[i + 1][c] * k;
+      return out;
     }
 
-    function updateFireballs(dt) {
-      for (let i = fireballs.length - 1; i >= 0; i--) {
-        const fb = fireballs[i];
-        fb.mesh.position.x += fb.vx * dt;
-        fb.mesh.position.y += fb.vy * dt;
-        fb.life -= dt;
-        fb.mat.opacity = Math.max(0, fb.life / fb.maxLife);
-        // flies into the face rather than vanishing at its edge
-        const hit = head.ok && Math.hypot(fb.mesh.position.x - head.x, fb.mesh.position.y - head.y) < head.r * 0.35;
-        if (fb.life <= 0 || hit) {
-          scene.remove(fb.mesh);
-          fb.mat.dispose();
-          fireballs.splice(i, 1);
+    // one draw call for every ball: Blender's icosphere (2 subdivisions = 80 faces), emission
+    // only — one flat colour each, opaque, hidden by the snout like in the video
+    const ballMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_BALLS);
+    ballMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    ballMesh.setColorAt(0, new THREE.Color());
+    ballMesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    ballMesh.frustumCulled = false;
+    ballMesh.renderOrder = 500;
+    ballMesh.count = 0;
+    scene.add(ballMesh);
+
+    // Bloom: the video's Fog Glow (threshold 1.5, on brightness before clipping) can't run over
+    // live video as a post-process, so each glowing ball gets a soft additive halo instead. White
+    // and yellow balls glow; orange ones (brightness ~1.05) stay under the threshold. Picked in the Lab.
+    const haloGeo = new THREE.BufferGeometry();
+    const haloPos = new Float32Array(MAX_BALLS * 3), haloCol = new Float32Array(MAX_BALLS * 3), haloSize = new Float32Array(MAX_BALLS);
+    haloGeo.setAttribute('position', new THREE.BufferAttribute(haloPos, 3));
+    haloGeo.setAttribute('hcolor', new THREE.BufferAttribute(haloCol, 3));
+    haloGeo.setAttribute('hsize', new THREE.BufferAttribute(haloSize, 1));
+    const halos = new THREE.Points(haloGeo, new THREE.ShaderMaterial({
+      uniforms: { uDpr: { value: renderer.getPixelRatio() } },
+      vertexShader: `
+        attribute vec3 hcolor; attribute float hsize; uniform float uDpr; varying vec3 vC;
+        void main() { vC = hcolor; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_PointSize = hsize * uDpr; }`,
+      fragmentShader: `
+        varying vec3 vC;
+        void main() { float d = length(gl_PointCoord - 0.5) * 2.0; if (d > 1.0) discard; gl_FragColor = vec4(vC, pow(1.0 - d, 2.2)); }`,
+      transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    halos.frustumCulled = false;
+    halos.renderOrder = 510;
+    scene.add(halos);
+
+    // the animator's mouth glow: 0.4 units in front of the mouth, decays with distance²
+    const mouthLight = new THREE.PointLight(0xffffff, 0, 0, 2);
+    mouthLight.color.setRGB(1.0, 0.5, 0.15);
+    scene.add(mouthLight);
+
+    const balls = [];
+    let ballAcc = 0, fireFrameSeen = -1, aimErr = 0;
+    const mouthPos = new THREE.Vector3(), breathDir = new THREE.Vector3();
+    const _fm = new THREE.Matrix4(), _fp = new THREE.Vector3(), _fs = new THREE.Vector3(), _fq = new THREE.Quaternion();
+    const _bm = new THREE.Matrix4(), _bv = new THREE.Vector3(), _bs = new THREE.Vector3(), _bq = new THREE.Quaternion(), _bc = new THREE.Color();
+    const ballRGB = [0, 0, 0];
+
+    // a bone's orientation in the model's own space
+    function relQuat(bone, out) {
+      _fm.copy(modelRoot.matrixWorld).invert().multiply(bone.matrixWorld).decompose(_fp, out, _fs);
+      return out;
+    }
+
+    // dragon_anim.mouth_world(): the head's rotation since rest, applied to the rest breath
+    // direction; the point is 90% along the jaw bone, 0.035 units up
+    function mouthWorld() {
+      relQuat(headBone, _fq).multiply(qRestInv);
+      breathDir.copy(BREATH_REST_DIR).applyQuaternion(_fq);
+      modelRoot.matrixWorld.decompose(_fp, _fq, _fs);
+      breathDir.applyQuaternion(_fq).normalize();
+      mouthPos.set(0, 0.9 * JAW_LEN, 0).applyMatrix4(jawBone.matrixWorld);
+      mouthPos.y += 0.035 * pxPerUnit();
+    }
+
+    function birthBalls() {
+      ballAcc += BALLS_PER_FRAME * CFG.D_RATE;
+      const n = Math.floor(ballAcc);
+      ballAcc -= n;
+      const j = 0.16 * CFG.D_SPREAD, ppu = pxPerUnit();
+      // aim assist: turn the breath in the screen plane by the (slow) average miss
+      const ca = Math.cos(aimErr * CFG.FIRE_AIM), sa = Math.sin(aimErr * CFG.FIRE_AIM);
+      const ax = breathDir.x * ca - breathDir.y * sa, ay = breathDir.x * sa + breathDir.y * ca;
+      for (let i = 0; i < n && balls.length < MAX_BALLS; i++) {
+        // dir = (d + Vector((gauss, gauss, gauss)) * 0.16).normalized()
+        _bv.set(ax + gauss() * j, ay + gauss() * j, breathDir.z + gauss() * j).normalize();
+        balls.push({
+          mx: mouthPos.x, my: mouthPos.y, mz: mouthPos.z + 0.2 * ppu, // a touch toward the camera, as in the Lab
+          dx: _bv.x, dy: _bv.y, dz: _bv.z,
+          speed: 0.07 + Math.random() * 0.03,   // random.uniform(0.07, 0.1) units / frame
+          size: 0.45 + Math.random() * 0.4,     // random.uniform(0.45, 0.85)
+          age: 0,                               // frames
+        });
+      }
+    }
+
+    function updateFire(dt) {
+      const ready = fireAction && jawBone && headBone;
+      if (ready) mouthWorld();
+      const ppu = pxPerUnit();
+
+      if (dt > 0) {
+        // births: 7 × D_RATE per FireBreath frame passed, on frames 24 → FIRE_STOP_FRAME
+        if (ready && (D.state === 'WINDUP' || D.state === 'BREATH')) {
+          // The head doesn't point straight at the face (it sweeps, and the dragon aims its body,
+          // not its mouth), so the breath can miss by 20°+. Track the miss slowly — fast enough
+          // to fix the average, slow enough to keep the head's side-to-side sweep.
+          // Learning starts at frame 22 (the strike) — before that the head is reared back.
+          const cur = Math.floor(fireAction.time * 24);
+          const miss = wrapAngle(Math.atan2(head.y - mouthPos.y, head.x - mouthPos.x) - Math.atan2(breathDir.y, breathDir.x));
+          if (cur < 22) aimErr = 0;
+          else aimErr = fireFrameSeen < 22 ? miss : aimErr + wrapAngle(miss - aimErr) * smooth(2, dt);
+          for (let f = fireFrameSeen + 1; f <= cur; f++) {
+            if (f >= FIRE_FIRST_FRAME && f < CFG.FIRE_STOP_FRAME) birthBalls();
+          }
+          fireFrameSeen = Math.max(fireFrameSeen, cur);
         }
+        // ages run on the clip's frames, like the keyframes in Blender
+        const life = BALL_LIFE_FRAMES * CFG.D_LIFE, dFrames = dt * 24 * CFG.FIRE_ANIM_SPEED;
+        let w = 0;
+        for (let i = 0; i < balls.length; i++) {
+          const b = balls[i];
+          b.age += dFrames;
+          if (b.age <= life) balls[w++] = b;
+        }
+        balls.length = w;
+      }
+
+      const life = BALL_LIFE_FRAMES * CFG.D_LIFE, e = CFG.D_EMISSION;
+      for (let i = 0; i < balls.length; i++) {
+        const b = balls[i], t = b.age, age = t / life;
+        // location = m + d * speed * t + (0, 0, 0.0015 * t ** 1.6)   (Blender Z up = our +y)
+        const go = b.speed * CFG.D_SPEED * t * ppu;
+        _bv.set(b.mx + b.dx * go, b.my + b.dy * go + 0.0015 * CFG.D_RISE * Math.pow(t, 1.6) * ppu, b.mz + b.dz * go);
+        // scale = size * (0.03 + 0.2 * age ** 0.7) * (1 - ease((age - 0.8) / 0.2))
+        const r = b.size * (0.03 + 0.2 * Math.pow(age, 0.7)) * (1 - easeB((age - 0.8) / 0.2)) * CFG.D_SIZE * ppu;
+        ballMesh.setMatrixAt(i, _bm.compose(_bv, _bq, _bs.set(r, r, r)));
+        // emission colour × strength, clipped (Blender 'Standard' view: linear in, sRGB out)
+        ballRamp(age, ballRGB);
+        ballMesh.setColorAt(i, _bc.setRGB(Math.min(ballRGB[0] * e, 1), Math.min(ballRGB[1] * e, 1), Math.min(ballRGB[2] * e, 1)));
+        // bloom halo: brightness above 1.5 (before clipping), in the ball's colour
+        const lum = (0.2126 * ballRGB[0] + 0.7152 * ballRGB[1] + 0.0722 * ballRGB[2]) * e;
+        const k = clamp(lum - 1.5, 0, 1.5) * 0.2 * CFG.D_BLOOM;
+        haloPos[i * 3] = _bv.x; haloPos[i * 3 + 1] = _bv.y; haloPos[i * 3 + 2] = _bv.z + 10;
+        haloCol[i * 3] = _bc.r * k; haloCol[i * 3 + 1] = _bc.g * k; haloCol[i * 3 + 2] = _bc.b * k;
+        haloSize[i] = 2 * (r * 1.35 + 0.03 * U());
+      }
+      halos.visible = CFG.FIRE_BLOOM && balls.length > 0;
+      haloGeo.setDrawRange(0, balls.length);
+      for (const key of ['position', 'hcolor', 'hsize']) haloGeo.attributes[key].needsUpdate = true;
+      halos.material.uniforms.uDpr.value = renderer.getPixelRatio();
+      ballMesh.count = balls.length;
+      ballMesh.visible = balls.length > 0;
+      ballMesh.instanceMatrix.needsUpdate = true;
+      ballMesh.instanceColor.needsUpdate = true;
+
+      // energy = on * (300 + 80 * sin(f * 2.3)); on over frames 22–26, off over FIRE_STOP_FRAME+2 → +12;
+      // also fades out with the clip when the dragon flies on or the attack is cancelled
+      if (ready && fireAction.isScheduled()) {
+        const f = fireAction.time * 24;
+        const on = easeB((f - 22) / 4) * (1 - easeB((f - (CFG.FIRE_STOP_FRAME + 2)) / 10)) * fireAction.getEffectiveWeight();
+        const energy = on * (300 + 80 * Math.sin((96 + f) * 2.3)); // the video's reel frame = 96 + clip frame
+        mouthLight.intensity = MOUTH_LIGHT_GAIN * CFG.D_LIGHT * energy * ppu * ppu;
+        mouthLight.position.copy(mouthPos).addScaledVector(breathDir, 0.4 * ppu);
+      } else {
+        mouthLight.intensity = 0;
       }
     }
 
@@ -948,7 +1110,6 @@
       if (dt > 0) {
         if (mixer) mixer.update(dt);
         simulate(dt, performance.now());
-        updateFireballs(dt);
       }
       for (const m of modelMaterials) m.envMapIntensity = CFG.ENV_INTENSITY;
       applyTransforms();
@@ -956,6 +1117,7 @@
       // turning changes how much screen the dragon covers — clamp again with this frame's measurement
       clampToSafe();
       applyTransforms();
+      updateFire(dt); // after the final pose, so the balls are born at the mouth's real position
       if (DEBUG) {
         updateGizmos();
         updateDebugPanel(dt);
@@ -1050,11 +1212,19 @@
       { key: 'ATTACK_EVERY',    group: 'התקפה',      label: 'ATTACK_EVERY — כל כמה עצירות הוא תוקף',                 min: 1,     max: 6,   step: 1     },
       { key: 'FIRE_GAP',        group: 'התקפה',      label: 'FIRE_GAP — כמה קרוב לפנים הוא יורה (× מסך)',             min: 0,     max: 0.2, step: 0.01  },
       { key: 'FIRE_ANGLE',      group: 'התקפה',      label: 'FIRE_ANGLE — כמה מעל/מתחת לגובה הפנים מותר לירות (°)',  min: 0,     max: 60,  step: 1     },
-      { key: 'BREATH',          group: 'התקפה',      label: 'BREATH — כמה זמן נשאר אחרי היריקה (שניות)',             min: 0,     max: 3,   step: 0.05  },
-      { key: 'FIRE_ANIM_SPEED', group: 'התקפה',      label: 'FIRE_ANIM_SPEED — קצב אנימציית FireBreath',             min: 0.1,   max: 3,   step: 0.05  },
-      { key: 'FIRE_SPEED',      group: 'התקפה',      label: 'FIRE_SPEED — מהירות כדור האש (מסכים לשנייה)',            min: 0.2,   max: 4,   step: 0.05  },
-      { key: 'FIREBALL_SIZE',   group: 'התקפה',      label: 'FIREBALL_SIZE — רדיוס כדור האש (× מסך)',                 min: 0.005, max: 0.1, step: 0.005 },
-      { key: 'FIREBALL_LIFE',   group: 'התקפה',      label: 'FIREBALL_LIFE — משך חיי כדור האש (שניות)',               min: 0.2,   max: 4,   step: 0.05  },
+      { key: 'BREATH',          group: 'התקפה',      label: 'BREATH — כמה זמן נשאר אחרי שהנשיפה נגמרת (שניות)',       min: 0,     max: 3,   step: 0.05  },
+      { key: 'FIRE_ANIM_SPEED', group: 'התקפה',      label: 'FIRE_ANIM_SPEED — קצב אנימציית FireBreath (וגם של האש)', min: 0.1,   max: 3,   step: 0.05  },
+
+      { key: 'D_RATE',          group: 'אש — כדורי בלנדר (× הסרטון)', label: 'D_RATE — כמה כדורים בכל פריים (1 = 7, כמו בסרטון)',       min: 0.1, max: 3, step: 0.05 },
+      { key: 'D_LIFE',          group: 'אש — כדורי בלנדר (× הסרטון)', label: 'D_LIFE — כמה זמן כל כדור חי (1 = 16 פריימים)',           min: 0.3, max: 3, step: 0.05 },
+      { key: 'D_SPEED',         group: 'אש — כדורי בלנדר (× הסרטון)', label: 'D_SPEED — מהירות הכדורים',                               min: 0.2, max: 3, step: 0.05 },
+      { key: 'D_SPREAD',        group: 'אש — כדורי בלנדר (× הסרטון)', label: 'D_SPREAD — פיזור סביב כיוון הנשיפה',                     min: 0,   max: 3, step: 0.05 },
+      { key: 'D_SIZE',          group: 'אש — כדורי בלנדר (× הסרטון)', label: 'D_SIZE — גודל הכדורים',                                  min: 0.2, max: 2, step: 0.05 },
+      { key: 'D_RISE',          group: 'אש — כדורי בלנדר (× הסרטון)', label: 'D_RISE — כמה הכדורים עולים למעלה',                       min: 0,   max: 4, step: 0.1  },
+      { key: 'D_EMISSION',      group: 'אש — כדורי בלנדר (× הסרטון)', label: 'D_EMISSION — עוצמת הזוהר (3.5 בסרטון). נמוך = יותר כתום, גבוה = יותר לבן/צהוב', min: 1, max: 6, step: 0.1 },
+      { key: 'D_LIGHT',         group: 'אש — כדורי בלנדר (× הסרטון)', label: 'D_LIGHT — עוצמת האור הכתום מהפה על הדרקון',              min: 0,   max: 4, step: 0.05 },
+      { key: 'D_BLOOM',         group: 'אש — כדורי בלנדר (× הסרטון)', label: 'D_BLOOM — עוצמת ההילה הזוהרת (כש-FIRE_BLOOM דולק)',    min: 0,   max: 3, step: 0.05 },
+      { key: 'FIRE_AIM',        group: 'אש — כדורי בלנדר (× הסרטון)', label: 'FIRE_AIM — כיוון האש לפנים: 0 = בדיוק לאן שהראש מצביע (כמו בסרטון), 1 = מתוקן לפגוע בפנים', min: 0, max: 1, step: 0.05 },
 
       { key: 'CRUISE_YAW',      group: 'כיווניות',   label: 'CRUISE_YAW — סיבוב הצידה לכיוון התעופה (°)',             min: 0,   max: 90,  step: 1    },
       { key: 'HOVER_YAW',       group: 'כיווניות',   label: 'HOVER_YAW — פנייה לאדם בזמן ריחוף (°)',                  min: 0,   max: 90,  step: 1    },
@@ -1071,6 +1241,7 @@
 
     const TOGGLES = [
       { key: 'ATTACKS_ENABLED', label: 'ATTACKS_ENABLED — התקפות. כבוי = רק מסתובב (נוח לכיוון הסיבוב)' },
+      { key: 'FIRE_BLOOM',      label: 'FIRE_BLOOM — הילה זוהרת סביב הכדורים הלבנים/צהובים (ה-Fog Glow מהסרטון). עוצמה: D_BLOOM' },
     ];
 
     dbgToggles.innerHTML = TOGGLES.map((t) => `
@@ -1115,6 +1286,7 @@
         ...TUNABLES.map((t) => `${t.key} = ${fmt(CFG[t.key])}`),
         `CLIP_FPS = ${CFG.CLIP_FPS}`,
         `FIRE_SPAWN_T = ${CFG.FIRE_SPAWN_T.toFixed(4)} (${spawnFrameLabel()})`,
+        `FIRE_STOP_FRAME = ${CFG.FIRE_STOP_FRAME}`,
       ].join('\n');
     }
 
@@ -1129,10 +1301,17 @@
         </div>
       </div>
       <div class="dbg-tune-row">
-        <div class="dbg-tune-label">FIRE_SPAWN_T — פריים שבו יוצא כדור האש (וגם אורך הקיפאון לפניו)</div>
+        <div class="dbg-tune-label">FIRE_SPAWN_T — סוף הקיפאון שלפני הנשיפה (האש עצמה מתחילה בפריים 24, כמו בסרטון)</div>
         <div class="dbg-tune-controls">
           <input type="range" id="tune-FIRE_SPAWN_T" min="0" max="${clipFrameCount}" step="1" value="0">
           <span class="dbg-tune-value" id="tune-val-FIRE_SPAWN_T"></span>
+        </div>
+      </div>
+      <div class="dbg-tune-row">
+        <div class="dbg-tune-label">FIRE_STOP_FRAME — פריים שבו הנשיפה נגמרת (72 בסרטון). אחריו עוד BREATH שניות ואז הוא ממשיך לעוף</div>
+        <div class="dbg-tune-controls">
+          <input type="range" id="tune-FIRE_STOP_FRAME" min="26" max="96" step="1" value="${CFG.FIRE_STOP_FRAME}">
+          <span class="dbg-tune-value" id="tune-val-FIRE_STOP_FRAME"></span>
         </div>
       </div>
     `;
@@ -1146,7 +1325,15 @@
       const f = Math.min(clipFrameCount, Math.round(CFG.FIRE_SPAWN_T * clipFrameCount));
       slider.value = f;
       document.getElementById('tune-val-FIRE_SPAWN_T').textContent = `${f} / ${clipFrameCount}`;
+      document.getElementById('tune-FIRE_STOP_FRAME').value = CFG.FIRE_STOP_FRAME;
+      document.getElementById('tune-val-FIRE_STOP_FRAME').textContent = `${CFG.FIRE_STOP_FRAME} / 96`;
     }
+
+    document.getElementById('tune-FIRE_STOP_FRAME').addEventListener('input', (e) => {
+      CFG.FIRE_STOP_FRAME = parseInt(e.target.value, 10);
+      document.getElementById('tune-val-FIRE_STOP_FRAME').textContent = `${CFG.FIRE_STOP_FRAME} / 96`;
+      renderTuningValues();
+    });
 
     document.getElementById('tune-CLIP_FPS').addEventListener('input', (e) => {
       CFG.CLIP_FPS = parseFloat(e.target.value);
@@ -1243,7 +1430,7 @@
         <div class="dbg-row"><span>SCREEN BOX</span><span>${(ext.l + ext.r).toFixed(0)}×${(ext.b + ext.t).toFixed(0)}px</span></div>
         <div class="dbg-row"><span>ANIM (clip)</span><span>${active ? `${active.getClip().name} @ ${active.timeScale.toFixed(2)}×` : '—'}</span></div>
         <div class="dbg-row"><span>FIREBREATH</span><span>${attacking ? `frame ${fireFrame} / ${clipFrameCount}` : '—'}</span></div>
-        <div class="dbg-row"><span>FIREBALLS</span><span>${fireballs.length}</span></div>
+        <div class="dbg-row"><span>FIRE BALLS / LIGHT</span><span>${balls.length} / ${mouthLight.intensity.toFixed(0)}</span></div>
         <div class="dbg-row"><span>CANVAS / U</span><span>${W}×${H} / ${u}px</span></div>
         <div class="dbg-row"><span>CAMERA</span><span>${video.videoWidth ? video.videoWidth + '×' + video.videoHeight : '—'}</span></div>
         <div class="dbg-row"><span>FPS</span><span>${fps.toFixed(0)}</span></div>
