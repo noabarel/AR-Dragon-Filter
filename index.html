@@ -112,12 +112,6 @@
     }
     #debug-panel .dbg-toggle-row input[type="checkbox"] { accent-color: #7fd0ff; width: 14px; height: 14px; flex: none; }
     #debug-panel .dbg-toggle-row label { color: #ddd; cursor: pointer; }
-    #debug-panel .dbg-vec-row { display: flex; gap: 8px; pointer-events: auto; margin-bottom: 4px; }
-    #debug-panel .dbg-vec-row label { display: flex; align-items: center; gap: 4px; color: #ccc; flex: 1; }
-    #debug-panel .dbg-vec-row input[type="number"] {
-      width: 100%; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.25);
-      color: #ffee00; font-family: Arial, sans-serif; font-size: 11px; padding: 3px 4px; border-radius: 3px;
-    }
     #debug-panel .dbg-reset-btn {
       pointer-events: auto; cursor: pointer; margin-top: 4px;
       background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.25);
@@ -145,12 +139,11 @@
   </div>
 
   <div id="debug-panel" hidden>
-    <div class="dbg-title">DEBUG <span class="dbg-hint">(לחצו D לכיבוי)</span></div>
+    <div class="dbg-title">DEBUG <span class="dbg-hint">(D או נגיעה במסך לכיבוי)</span></div>
     <div id="dbg-live"></div>
     <div class="dbg-section">
-      <div class="dbg-title">כיוונון — מהירויות/גדלים (חי)</div>
+      <div class="dbg-title">כיוונון (חי)</div>
       <div id="dbg-toggles"></div>
-      <div id="dbg-modeloffset"></div>
       <div id="dbg-tuning"></div>
       <div id="dbg-firesync"></div>
       <button class="dbg-reset-btn" id="dbg-reset">↺ אפס לברירת מחדל</button>
@@ -184,72 +177,64 @@
     // ─────────────────────────────────────────────────────────────
     // Tunables
     // ─────────────────────────────────────────────────────────────
-    // Every "feel" number lives in CFG and is live-tunable from the debug
-    // panel (DEBUG only), so behavior can be re-tuned by eye without a code
-    // round-trip. Per-frame values (lerps, px/frame, frame counts) are defined
-    // at 60fps; animate() rescales them by the real frame time, so they feel
-    // the same on a 60Hz laptop and a 120Hz screen.
+    // Every "feel" number lives in CFG and is live-tunable from the debug panel.
+    // Distances and sizes are shares of the screen's SHORT side (U) — on a phone
+    // held upright that's its width, the same unit as the Dragon Flight Sandbox,
+    // so values tuned there carry over. Angles in degrees, times in seconds.
     let CFG = {
-      // movement
-      LERP_CHASE:         0.01,    // approach/return — heavy, slow
-      LERP_RETREAT:       0.035,   // pull-back after firing
-      ANIM_SPEED_CHASE:   1.0,     // Fly playback rate
-      ANIM_SPEED_RETREAT: 1.0,     // FireBreath playback rate
-      ANIM_XFADE:         0.33,    // s — Fly↔FireBreath crossfade (≈8 frames; the handover notes the wings snap without it)
+      // dragon
+      DRAGON_SIZE:      0.32,  // × U — the only size control; does not depend on the face
+      EDGE_OVERHANG:    0.1,   // × dragon size — how far it may stick out past the screen edge (0 = fully inside)
+
+      // flight
+      SPEED:            0.45,  // × U per second
+      TURN:             1.4,   // max acceleration, × U per second² per unit — low = lazy curves, high = darting
+      CURVE:            0.35,  // how far the path to the next spot bows outward around the person (0 = straight)
+      CROSS_SPEED:      1.8,   // speed multiplier while passing over the person
+      HOVER_TIME:       0.8,   // s, average pause at each spot
+      ANIM_SPEED:       1.0,   // Fly playback rate
+      ANIM_XFADE:       0.33,  // s, Fly↔FireBreath crossfade
+
+      // circling
+      ORBIT_GAP:        0.08,  // × U — preferred empty space between dragon and person
+      MIN_GAP:          0.03,  // × U — never parks closer than this (attacks excepted)
+      MIN_HOP:          0.3,   // × U — each new spot is at least this far from the current one
+      BODY_PAD:         0.04,  // × U — padding around the body landmarks (they're joints; the body is wider)
+      TRACK_SMOOTH:     0.35,  // 0-1 per pose frame — lower = steadier person shape, slower to follow
 
       // attack
-      FIRING_ENABLED:     true,    // off = no wind-up freeze: fire the moment FIRE_DIST is reached
-      FIRE_DIST:          130,     // px from the parking spot that triggers an attack
-      FIRE_SPAWN_T:       26 / 96, // fraction of FireBreath at which the fireball leaves — frame 26 = "jaw fully open" per the handover
-      FIRE_END_T:         88 / 96, // the retreat holds until FireBreath reaches this; 88 + the ~8-frame crossfade ends at 96
-      CLIP_FPS:           24,      // authoring frame rate — only used to show the two above as frame numbers
-      FIRE_SPEED:         6,       // px per frame @60fps
-      FIREBALL_SIZE:      20,      // px radius
-      FIREBALL_LIFE:      70,      // frames @60fps
-      RETREAT_DIST:       55,      // px it pulls back, directly away from the head
+      ATTACKS_ENABLED:  true,
+      ATTACK_EVERY:     2,     // stops between attacks
+      FIRE_GAP:         0.02,  // × U — how close to the face it gets to fire
+      FIRE_ANGLE:       20,    // ° — how far above/below level with the face it may fire from
+      FIRE_SPAWN_T:     26 / 96, // fraction of FireBreath at which the fireball leaves (frame 26 = jaw fully open); also the freeze length
+      CLIP_FPS:         24,    // only used to show FIRE_SPAWN_T as a frame number
+      BREATH:           1.0,   // s it stays after spitting fire before flying on
+      FIRE_ANIM_SPEED:  1.0,   // FireBreath playback rate
+      FIRE_SPEED:       1.1,   // × U per second
+      FIREBALL_SIZE:    0.03,  // × U, radius
+      FIREBALL_LIFE:    1.2,   // s
 
-      // size — multiples of HEAD_SIZE, so the dragon stays proportional to the person
-      SCALE_BY_DISTANCE:  false,   // off = always SCALE_NEAR
-      SCALE_FAR:          0.12,
-      SCALE_NEAR:         8,
-      CHASE_MAX:          560,     // px — distance at which the size bottoms out at SCALE_FAR
-      HEAD_SIZE_SMOOTH:   0.15,    // 0-1 per pose frame; lower = steadier size, slower to follow
-
-      // placement beside the head (world space — see updateSide())
-      SIDE_OFFSET:        0.6,     // × the dragon's width at SCALE_NEAR, from the head's center to where it parks
-      SIDE_ELEV:          0,       // degrees above (+) / below (−) the head, mirrored to whichever side it's on
-      SIDE_DEADZONE:      0.2,     // fraction of screen width around the center in which the side never flips
-
-      // orientation
-      YAW_ANGLE:          0.6,     // rad — how far it turns toward the head
-      YAW_LERP:           0.05,    // turn smoothing, per frame @60fps
-      ROLL_OFFSET:        0,       // rad — constant bias on top of the bank wobble
-      PITCH_OFFSET:       0,       // rad — constant nose up/down tilt
-      BANK_AMPLITUDE:     0.18,    // rad — idle banking wobble
-      BANK_SPEED:         0.0018,
-
-      // Pivot correction: shifts the mesh relative to its own pivot, in the
-      // model's local space (it turns with the dragon), as a fraction of body
-      // width. Not for placing the dragon beside the head — that's SIDE_OFFSET,
-      // which lives in screen space and swaps sides properly.
-      MODEL_OFFSET_X:     0,
-      MODEL_OFFSET_Y:     0,
-      MODEL_OFFSET_Z:     0,
+      // facing
+      CRUISE_YAW:       55,    // ° turned sideways toward the flight direction
+      HOVER_YAW:        30,    // ° turned toward the person while hovering
+      CROSS_YAW:        140,   // ° while crossing over the person (past 90 = back to the camera)
+      FIRE_YAW:         80,    // ° toward the face while firing (90 = full side view)
+      AIM_PITCH:        40,    // ° max nose up/down — at the face when hovering/firing, along the path when flying
+      BANK:             0.5,   // lean into turns
+      PITCH_OFFSET:     0,     // ° constant nose tilt on top
 
       // look
-      ENV_INTENSITY:      0.6,     // image-based (reflection) lighting on the PBR material
+      ENV_INTENSITY:    0.6,
     };
 
-    const S = { APPROACHING: 0, FIRING: 1, RETREATING: 2, RETURNING: 3 };
-    const STATE_NAME = ['APPROACHING', 'FIRING', 'RETREATING', 'RETURNING'];
-
-    // Eye-line→mouth distance × this ≈ the eyes/ears/mouth bbox diagonal on a
-    // frontal face, which is what HEAD_SIZE used to be — so the SCALE_* values
-    // keep roughly their tuned meaning. Unlike that bbox, it doesn't collapse
-    // when the head turns to profile (ears overlap → bbox narrows → dragon shrank).
-    const HEAD_SIZE_PER_EYE_MOUTH = 2.4;
-    // MediaPipe drops the odd frame; only a longer loss cancels an attack in progress
-    const POSE_LOST_RESET_MS = 400;
+    const POSE_LOST_RESET_MS   = 400;  // MediaPipe drops the odd frame; only a longer loss counts as "no face"
+    const HEAD_R_PER_EYE_MOUTH = 1.5;  // head radius ≈ eye-line→mouth distance × this (doesn't shrink in profile)
+    const VIS_MIN              = 0.5;  // landmark visibility needed to count as part of the body
+    const IDLE_RADIUS          = 0.3;  // × U — circling radius around the screen centre with no face
+    const ARRIVE               = 0.025;// × U — "arrived" distance
+    const LOOKAHEAD            = 0.08; // × U — how far ahead on the curve it steers
+    const ATTACK = ['APPROACH', 'WINDUP', 'BREATH'];
 
     // ─────────────────────────────────────────────────────────────
     // DOM + status line
@@ -258,17 +243,15 @@
     const canvas   = document.getElementById('canvas');
     const statusEl = document.getElementById('status');
 
-    // Debug flag — ?debug in the URL, or press "D" to toggle live.
     const params = new URLSearchParams(location.search);
     let DEBUG = params.has('debug');
 
     // Chosen on the start screen (#cam-picker); ?cam=front / ?cam=back skips it.
     // The front camera is shown mirrored like a mirror, the back one isn't —
-    // toX() in onResults() maps the landmarks the same way.
+    // toX() in handleResults() maps the landmarks the same way.
     let FRONT_CAMERA = false;
 
-    // The status line is only visible in debug — it would otherwise end up in
-    // the filmed footage. Errors (no camera) always show.
+    // Only visible in debug — it would otherwise end up in the filmed footage. Errors always show.
     let statusIsError = false;
     function setStatus(text, isError = false) {
       statusEl.textContent = text;
@@ -277,31 +260,29 @@
     }
 
     const GIZMO = {
-      head:        0x00e5ff, // cyan       — tracked head center (pose target)
-      headBox:     0xff66aa, // pink       — head landmark bounding box
-      headSize:    0xffb3e6, // light pink — eye-line→mouth segment HEAD_SIZE is measured from
-      anchor:      0x00ff99, // teal       — where the dragon parks (beside the head)
-      dragon:      0xffee00, // yellow     — dragon pivot (dragonGroup position)
-      retreat:     0xff00e5, // magenta    — current retreat target
-      chaseLine:   0xffffff, // white      — dragon → head (facing / fire direction)
-      fireDist:    0xff3333, // red        — FIRE_DIST ring around the anchor
-      retreatDist: 0xff9900, // orange     — RETREAT_DIST ring around the fire point
-      chaseMax:    0x8899aa, // gray       — CHASE_MAX ring around the anchor
-      bbox:        0x33ff66, // green      — model bounding box
+      head:      0x00e5ff, // cyan        — head circle
+      body:      0xff66aa, // pink        — body box
+      noPark:    0xff5a5a, // red         — no-park line for the dragon's centre
+      orbit:     0xf1cf4a, // yellow      — preferred circling line
+      edge:      0x3fd3b0, // teal        — edge limit
+      screenBox: 0x33ff66, // green       — the dragon's measured on-screen box
+      path:      0xffe680, // pale yellow — curved path + next spot
+      attack:    0xff7a2f, // orange      — attack spot
+      cands:     0x9aa3b2, // grey        — candidate spots of the last choice
+      pivot:     0xffffff, // white       — dragon pivot
     };
 
     const LEGEND = [
-      ['head',        'HEAD — מרכז הראש שהאלגוריתם עוקב אחריו (מ-MediaPipe)'],
-      ['headBox',     'HEAD BBOX — התיבה החוסמת של נקודות הראש (עיניים/אוזניים/פה)'],
-      ['headSize',    'HEAD_SIZE — הקו עיניים→פה שממנו נמדד גודל הראש (לא משתנה כשמסובבים את הראש)'],
-      ['anchor',      'ANCHOR — איפה הדרקון חונה: ליד הראש, בצד שיש בו יותר מקום במסך'],
-      ['dragon',      'DRAGON — נקודת הציר של הדרקון (dragonGroup.position)'],
-      ['retreat',     'RETREAT TARGET — לאן הוא נסוג אחרי ירי (הרחק מהראש)'],
-      ['chaseLine',   'CHASE VECTOR — הקו מהדרקון אל הראש (לשם הוא מסתכל ויורה)'],
-      ['fireDist',    'FIRE_DIST — רדיוס סביב ה-ANCHOR: בתוכו מתחילה התקפה'],
-      ['retreatDist', 'RETREAT_DIST — רדיוס הנסיגה מנקודת הירי'],
-      ['chaseMax',    'CHASE_MAX — מעבר לרדיוס הזה הדרקון בגודל המינימלי (רק כש-SCALE_BY_DISTANCE דולק)'],
-      ['bbox',        'BOUNDING BOX — התיבה של המודל ב-rest pose (האנימציה זזה בתוכה ומחוצה לה — זה תקין)'],
+      ['head',      'HEAD — הראש (מנקודות הפנים של MediaPipe)'],
+      ['body',      'BODY — קופסה סביב נקודות הגוף הנראות (+BODY_PAD). בלי רגליים בפריים היא ממשיכה עד תחתית המסך'],
+      ['noPark',    'NO-PARK — מרכז הדרקון לא חונה בתוך הקו הזה (MIN_GAP). מותר לו לחצות'],
+      ['orbit',     'ORBIT — הקו שעליו הוא אוהב לחנות (ORBIT_GAP)'],
+      ['edge',      'EDGE LIMIT — עד לאן מותר לדרקון לצאת מהמסך (EDGE_OVERHANG)'],
+      ['screenBox', 'SCREEN BOX — השטח שהדרקון תופס על המסך, נמדד כל פריים (גדל כשהוא בפרופיל)'],
+      ['path',      'PATH — המסלול המעוגל לנקודה הבאה, והנקודה עצמה'],
+      ['attack',    'ATTACK SPOT — הנקודה ליד הפנים שממנה הוא יורה'],
+      ['cands',     'CANDIDATES — הנקודות הפנויות שנבדקו בבחירה האחרונה'],
+      ['pivot',     'PIVOT — נקודת הציר של הדרקון'],
     ];
 
     // ─────────────────────────────────────────────────────────────
@@ -309,6 +290,7 @@
     // ─────────────────────────────────────────────────────────────
     let W = window.innerWidth;
     let H = window.innerHeight;
+    const U = () => Math.min(W, H);
 
     const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -316,11 +298,9 @@
 
     const scene = new THREE.Scene();
 
-    // Ortho camera: units = pixels, origin = center of screen.
-    // Depth range is deliberately huge (±10000px around z=0): the dragon faces
-    // the camera, so its head-to-tail length runs along Z, and at SCALE_NEAR ×
-    // HEAD_SIZE it can be well over 1000px deep — a tight near/far slices it flat.
-    // Ortho depth is linear, so a big range costs no precision worth worrying about.
+    // Ortho camera: units = pixels, origin = centre of screen, +y up.
+    // Depth range is deliberately huge (±10000px around z=0): turned sideways or
+    // away, the dragon's length runs partly along Z, and a tight near/far slices it.
     const cam3d = new THREE.OrthographicCamera(W/-2, W/2, H/2, H/-2, 1, 20000);
     cam3d.position.z = 10000;
 
@@ -341,9 +321,7 @@
     layout();
     window.addEventListener('resize', layout);
 
-    // Image-based lighting: without an environment, the PBR material's metallic/
-    // glossy areas have nothing to reflect and read flat. Doesn't touch the
-    // (transparent) background.
+    // Image-based lighting for the PBR material's glossy parts. Doesn't touch the (transparent) background.
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
@@ -354,151 +332,144 @@
     scene.add(keyLight);
 
     // ── Debug gizmos ─────────────────────────────────────────────
-    // Built regardless of DEBUG so toggling with "D" works without a reload.
-    function makeCross(color, size = 9) {
-      const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95, depthTest: false });
-      const pts = [
-        new THREE.Vector3(-size, 0, 0), new THREE.Vector3(size, 0, 0),
-        new THREE.Vector3(0, -size, 0), new THREE.Vector3(0, size, 0),
-      ];
-      const obj = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), mat);
-      obj.renderOrder = 999;
-      return obj;
-    }
-
-    function circlePoints(radius, segments = 64) {
-      const pts = [];
-      for (let i = 0; i <= segments; i++) {
-        const a = (i / segments) * Math.PI * 2;
-        pts.push(new THREE.Vector3(Math.cos(a) * radius, Math.sin(a) * radius, 0));
-      }
-      return pts;
-    }
-
-    function makeCircle(radius, color) {
-      const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.5, depthTest: false });
-      const obj = new THREE.Line(new THREE.BufferGeometry().setFromPoints(circlePoints(radius)), mat);
-      obj.renderOrder = 998;
-      return obj;
-    }
-
-    function setRingRadius(ring, radius) {
-      ring.geometry.dispose();
-      ring.geometry = new THREE.BufferGeometry().setFromPoints(circlePoints(radius));
-    }
-
-    // A line whose vertices get rewritten in place every frame (setLinePoints) —
-    // setFromPoints would allocate a fresh GPU buffer each frame instead.
-    function makeLine(color, pointCount, opacity) {
-      const pts = Array.from({ length: pointCount }, () => new THREE.Vector3());
-      const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: false });
-      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat);
+    // Built regardless of DEBUG so toggling works without a reload. Every line
+    // has a fixed vertex budget and is rewritten in place (no per-frame buffers).
+    function makeLine(color, maxPoints, opacity = 0.9) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxPoints * 3), 3));
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: false }));
       line.renderOrder = 999;
       return line;
     }
 
-    function setLinePoints(line, xy) {
+    function setLinePoints(line, pts) {
       const pos = line.geometry.attributes.position;
-      for (let i = 0; i < xy.length; i++) pos.setXYZ(i, xy[i][0], xy[i][1], 0);
+      const n = Math.min(pts.length, pos.count);
+      for (let i = 0; i < n; i++) pos.setXYZ(i, pts[i][0], pts[i][1], 0);
       pos.needsUpdate = true;
+      line.geometry.setDrawRange(0, n);
     }
 
-    function makeBoxHelper(size, color) {
-      const half = size.clone().multiplyScalar(0.5);
-      const box = new THREE.Box3(half.clone().negate(), half);
-      const helper = new THREE.Box3Helper(box, color);
-      helper.material.transparent = true;
-      helper.material.opacity = 0.85;
-      helper.material.depthTest = false;
-      helper.renderOrder = 997;
-      return helper;
+    const CIRCLE_SEGS = 48;
+    function circlePts(cx, cy, r) {
+      const pts = [];
+      for (let i = 0; i <= CIRCLE_SEGS; i++) {
+        const a = (i / CIRCLE_SEGS) * Math.PI * 2;
+        pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+      }
+      return pts;
+    }
+    const rectPts = (l, r, b, t) => [[l, t], [r, t], [r, b], [l, b], [l, t]];
+
+    function makeCross(color, size = 9) {
+      const pts = [new THREE.Vector3(-size, 0, 0), new THREE.Vector3(size, 0, 0), new THREE.Vector3(0, -size, 0), new THREE.Vector3(0, size, 0)];
+      const obj = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95, depthTest: false }));
+      obj.renderOrder = 999;
+      return obj;
     }
 
     const debugGroup = new THREE.Group();
     debugGroup.visible = DEBUG;
     scene.add(debugGroup);
 
-    const headGizmo     = makeCross(GIZMO.head);
-    const anchorGizmo   = makeCross(GIZMO.anchor);
-    const dragonGizmo   = makeCross(GIZMO.dragon);
-    const retreatGizmo  = makeCross(GIZMO.retreat);
-    const fireRing      = makeCircle(CFG.FIRE_DIST, GIZMO.fireDist);
-    const retreatRing   = makeCircle(CFG.RETREAT_DIST, GIZMO.retreatDist);
-    const chaseMaxRing  = makeCircle(CFG.CHASE_MAX, GIZMO.chaseMax);
-    const chaseLine     = makeLine(GIZMO.chaseLine, 2, 0.4);
-    const headBoxGizmo  = makeLine(GIZMO.headBox, 5, 0.85);
-    const headSizeGizmo = makeLine(GIZMO.headSize, 2, 0.95);
-    debugGroup.add(headGizmo, anchorGizmo, dragonGizmo, retreatGizmo, fireRing, retreatRing,
-                   chaseMaxRing, chaseLine, headBoxGizmo, headSizeGizmo);
-    // their geometry moves without recomputing its bounds — never let three.js cull them
-    debugGroup.children.forEach((o) => { o.frustumCulled = false; });
+    const PATH_SAMPLES = 40;
+    const MAX_CANDS = 7 * 13;
+    const g = {
+      head:       makeLine(GIZMO.head, CIRCLE_SEGS + 1),
+      body:       makeLine(GIZMO.body, 5, 0.8),
+      noParkC:    makeLine(GIZMO.noPark, CIRCLE_SEGS + 1, 0.55),
+      noParkR:    makeLine(GIZMO.noPark, 5, 0.55),
+      orbitC:     makeLine(GIZMO.orbit, CIRCLE_SEGS + 1, 0.45),
+      orbitR:     makeLine(GIZMO.orbit, 5, 0.45),
+      edge:       makeLine(GIZMO.edge, 5, 0.9),
+      screenBox:  makeLine(GIZMO.screenBox, 5, 0.8),
+      path:       makeLine(GIZMO.path, PATH_SAMPLES + 2, 0.8),
+      spot:       makeCross(GIZMO.path, 10),
+      attack:     makeCross(GIZMO.attack, 12),
+      pivot:      makeCross(GIZMO.pivot, 7),
+    };
+    const candGeo = new THREE.BufferGeometry();
+    candGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_CANDS * 3), 3));
+    g.cands = new THREE.Points(candGeo, new THREE.PointsMaterial({ color: GIZMO.cands, size: 4, sizeAttenuation: false, transparent: true, opacity: 0.7, depthTest: false }));
+    g.cands.renderOrder = 998;
+    Object.values(g).forEach((o) => { o.frustumCulled = false; debugGroup.add(o); });
 
     // ── Dragon ───────────────────────────────────────────────────
-    // dragonGroup is what the state machine moves/scales/turns — the real model
-    // (or the placeholder box, until it loads) lives inside it. Both are
-    // normalized to a 1-unit-wide footprint, so dragonGroup.scale.x reads as
-    // the dragon's on-screen width in pixels.
+    // dragonGroup: position, scale, and the lean into turns (a turn in the screen plane).
+    //   orientGroup: yaw then pitch ('YXZ'), so a dragon turned sideways tilts its nose up/down on screen.
+    //     the model (or a placeholder box until it loads), normalized to 1 unit wide.
     const dragonGroup = new THREE.Group();
     scene.add(dragonGroup);
+    const orientGroup = new THREE.Group();
+    orientGroup.rotation.order = 'YXZ';
+    dragonGroup.add(orientGroup);
 
-    const dragonMat         = new THREE.MeshBasicMaterial({ color: 0x44ff22 });
-    const dragonPlaceholder = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), dragonMat);
-    dragonGroup.add(dragonPlaceholder);
+    const placeholder = new THREE.Mesh(new THREE.BoxGeometry(1, 0.5, 1), new THREE.MeshBasicMaterial({ color: 0x44ff22 }));
+    orientGroup.add(placeholder);
 
-    let bboxHelper = makeBoxHelper(new THREE.Vector3(1, 1, 1), GIZMO.bbox);
-    bboxHelper.visible = DEBUG;
-    dragonGroup.add(bboxHelper);
+    // The box whose 8 corners are projected each frame to measure the dragon's
+    // on-screen extents: the rest-pose bounds, in extentObj's local space.
+    let extentObj = placeholder;
+    const extentHalf = new THREE.Vector3(0.5, 0.25, 0.5);
 
     let mixer = null;
-    let flyAction = null;          // 'Fly' clip — APPROACHING/RETURNING
-    let fireAction = null;         // 'FireBreath' clip — FIRING/RETREATING
+    let flyAction = null;          // 'Fly' clip — everything except attacks
+    let fireAction = null;         // 'FireBreath' clip — WINDUP/BREATH
     let modelRoot = null;
-    const modelBasePos = new THREE.Vector3(); // -center, i.e. modelRoot.position before MODEL_OFFSET
-    let modelWidth = 1;            // raw body width — MODEL_OFFSET is a fraction of it
-    let jawBone = null;            // the rig's 'jaw' bone — fireball spawn point
+    let jawBone = null;            // fireball spawn point
     const modelMaterials = [];
+    const skinnedMeshes = [];      // their animated vertices give the dragon's exact on-screen outline
 
     new GLTFLoader().load(
       '3DAssets/dragon_animated/dragon_animated.glb',
       (gltf) => {
         modelRoot = gltf.scene;
+        mixer = new THREE.AnimationMixer(modelRoot);
+        const flyClip  = THREE.AnimationClip.findByName(gltf.animations, 'Fly');
+        const fireClip = THREE.AnimationClip.findByName(gltf.animations, 'FireBreath');
 
-        // Recenter on the model's bounding-box center (the rig's own origin is
-        // at ground level). matrixWorld must be current first, or the box
-        // comes out wrong.
-        modelRoot.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(modelRoot);
+        // Bounds of the dragon as it actually moves: the union of poses sampled
+        // from both clips, measured on the skinned vertices. The rest pose has
+        // its wings spread far wider than it ever flies, so its box made the
+        // dragon smaller than DRAGON_SIZE and its screen box twice its real size.
+        // These bounds set the size (1 unit = flying width), the centre, and the
+        // box projected every frame for the edge limit.
+        const box = new THREE.Box3(), sample = new THREE.Box3();
+        for (const clip of [flyClip, fireClip].filter(Boolean)) {
+          const action = mixer.clipAction(clip);
+          action.play();
+          for (let i = 0; i < 8; i++) {
+            mixer.setTime(clip.duration * i / 8);
+            modelRoot.updateMatrixWorld(true);
+            box.union(sample.setFromObject(modelRoot, true));
+          }
+          action.stop();
+        }
+        if (box.isEmpty()) { modelRoot.updateMatrixWorld(true); box.setFromObject(modelRoot); }
         const center = box.getCenter(new THREE.Vector3());
         const size   = box.getSize(new THREE.Vector3());
-        modelBasePos.copy(center).negate();
-        modelWidth = size.x;
-        modelRoot.position.copy(modelBasePos);
+        modelRoot.position.copy(center).negate(); // the rig's origin is at ground level
 
         // frustumCulled off: the skinned mesh's bounding sphere is from the bind
-        // pose and never follows the animation or our scaling, so three.js would
-        // cull parts that are actually on screen at close range.
+        // pose and never follows the animation or our scaling.
         modelRoot.traverse((child) => {
           if (child.isBone && child.name === 'jaw') jawBone = child;
           if (child.isMesh) {
             child.frustumCulled = false;
             modelMaterials.push(...[].concat(child.material));
           }
+          if (child.isSkinnedMesh) skinnedMeshes.push(child);
         });
 
         const modelHolder = new THREE.Group();
         modelHolder.scale.setScalar(1 / size.x);
         modelHolder.add(modelRoot);
+        orientGroup.remove(placeholder);
+        orientGroup.add(modelHolder);
+        extentObj = modelHolder;
+        extentHalf.copy(size).multiplyScalar(0.5);
 
-        dragonGroup.remove(dragonPlaceholder);
-        dragonGroup.remove(bboxHelper);
-        bboxHelper = makeBoxHelper(size, GIZMO.bbox); // model's own (pre-normalize) extents
-        bboxHelper.visible = DEBUG;
-        modelHolder.add(bboxHelper);
-        dragonGroup.add(modelHolder);
-
-        mixer = new THREE.AnimationMixer(modelRoot);
-        const flyClip  = THREE.AnimationClip.findByName(gltf.animations, 'Fly');
-        const fireClip = THREE.AnimationClip.findByName(gltf.animations, 'FireBreath');
         if (flyClip) {
           flyAction = mixer.clipAction(flyClip);
           flyAction.play();
@@ -509,7 +480,7 @@
           fireAction.clampWhenFinished = true;
         }
 
-        updateFrameSliders(); // clip duration is now known
+        updateFrameSlider(); // clip duration is now known
         renderTuningValues();
       },
       undefined,
@@ -524,36 +495,367 @@
       if (from && from !== to) from.crossFadeTo(to, CFG.ANIM_XFADE, false);
     }
 
-    function fireClipDuration() {
-      return fireAction ? fireAction.getClip().duration : 1;
-    }
+    const fireClipDuration = () => (fireAction ? fireAction.getClip().duration : 4);
 
-    // Where the attack is in FireBreath — the clip's own playback time, so the
-    // fireball leaves on the exact frame even if the speed slider moves mid-attack.
-    // Before the model loads, falls back to wall-clock time at the same speed.
-    function fireClipTime() {
-      return fireAction
-        ? fireAction.time
-        : (performance.now() - fireStartTime) / 1000 * CFG.ANIM_SPEED_RETREAT;
-    }
-
-    // ── State ─────────────────────────────────────────────────────
-    let dX = -W / 2 - 150, dY = 0;  // dragon pivot; re-placed on the first detection
-    let hasEntered = false;
-    let side = 1;                   // +1 = parks to the head's right on screen, −1 = left
-    let headX = 0, headY = 0;
-    let headW = 0, headH = 0;       // head landmark bbox — gizmo only
-    let headSize = 0;               // px, smoothed — see HEAD_SIZE_PER_EYE_MOUTH
-    let headSizeRaw = 0;
-    let eyeSX = 0, eyeSY = 0, mouthSX = 0, mouthSY = 0; // HEAD_SIZE segment, for the gizmo
-    let headConfidence = 0;         // avg MediaPipe visibility of the head landmarks, 0-1
-    let anchorX = 0, anchorY = 0;   // where the dragon parks — beside the head
+    // ─────────────────────────────────────────────────────────────
+    // Tracking state (world px, origin centre, +y up) — written by handleResults()
+    // ─────────────────────────────────────────────────────────────
     let poseDetected = false;
-    let lastPoseTime = 0;
-    let state = S.APPROACHING;
-    let retreatTX = 0, retreatTY = 0; // retreat target
-    let retreatOX = 0, retreatOY = 0; // where the retreat started (ring center)
-    let fireStartTime = 0;
+    let lastPoseTime = -Infinity;
+    let headConfidence = 0;
+    let bodyPointCount = 0;
+    const head = { x: 0, y: 0, r: 0, ok: false };  // smoothed
+    const body = { l: 0, r: 0, b: 0, t: 0 };       // smoothed box, t > b
+
+    // Distance from a point to the person (head circle ∪ body box); ≤ 0 inside.
+    function personDist(x, y) {
+      const dh = Math.hypot(x - head.x, y - head.y) - head.r;
+      const inside = x >= body.l && x <= body.r && y >= body.b && y <= body.t;
+      const db = inside
+        ? -Math.min(x - body.l, body.r - x, y - body.b, body.t - y)
+        : Math.hypot(Math.max(body.l - x, 0, x - body.r), Math.max(body.b - y, 0, y - body.t));
+      return Math.min(dh, db);
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Dragon behaviour
+    // ─────────────────────────────────────────────────────────────
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+    const smooth = (rate, dt) => 1 - Math.exp(-rate * dt);
+    const RAD = Math.PI / 180;
+
+    const dragonSize = () => CFG.DRAGON_SIZE * U();
+    const dragonR    = () => dragonSize() / 2;                // nominal radius, for spacing decisions
+    const gapAt      = (x, y) => personDist(x, y) - dragonR(); // empty space between dragon edge and person
+
+    const D = {
+      x: -W * 0.3, y: H * 0.25, vx: 0, vy: 0, ax: 0, ay: 0,
+      yaw: 0, pitch: 0, roll: 0, bob: 0,
+      state: 'WANDER', timer: 0, stops: 0, orbit: 1,
+      tx: 0, ty: 0, path: null, u: 1, cross: 0, attackT: 0, stalled: 0,
+    };
+    // The dragon's on-screen extents from its pivot (px), measured every frame from the real model.
+    const ext = { l: 0, r: 0, b: 0, t: 0 };
+    let cands = [];
+    let simTime = 0;
+
+    // Where the pivot may be so that at most EDGE_OVERHANG of the dragon sticks out.
+    function safeRect() {
+      const over = CFG.EDGE_OVERHANG * dragonSize();
+      let l = -W / 2 + ext.l - over, r = W / 2 - ext.r + over;
+      let b = -H / 2 + ext.b - over, t = H / 2 - ext.t + over;
+      if (l > r) l = r = (l + r) / 2;
+      if (b > t) b = t = (b + t) / 2;
+      return { l, r, b, t };
+    }
+
+    // Hard limit: never further past the screen edge than EDGE_OVERHANG allows.
+    function clampToSafe() {
+      const sr = safeRect();
+      if (D.x < sr.l) { D.x = sr.l; D.vx = Math.max(0, D.vx); }
+      if (D.x > sr.r) { D.x = sr.r; D.vx = Math.min(0, D.vx); }
+      if (D.y < sr.b) { D.y = sr.b; D.vy = Math.max(0, D.vy); }
+      if (D.y > sr.t) { D.y = sr.t; D.vy = Math.min(0, D.vy); }
+    }
+
+    const faceSeen = (now) => head.ok && (poseDetected || now - lastPoseTime < POSE_LOST_RESET_MS);
+    const anchorFor = (face) => (face ? { x: head.x, y: head.y } : { x: 0, y: H * 0.05 });
+
+    // Pick the next spot: in free space, about ORBIT_GAP from the person, at
+    // least MIN_HOP away, going around the person in the current orbit direction.
+    function nextSpot(face) {
+      const sr = safeRect(), u = U();
+      const anchor = anchorFor(face);
+      const curAng = Math.atan2(D.y - anchor.y, D.x - anchor.x);
+      const NX = 7, NY = 13;
+      cands = [];
+      let best = null;
+      for (let i = 0; i < NX; i++) for (let j = 0; j < NY; j++) {
+        const x = sr.l + (sr.r - sr.l) * (i + 0.2 + 0.6 * Math.random()) / NX;
+        const y = sr.b + (sr.t - sr.b) * (j + 0.2 + 0.6 * Math.random()) / NY;
+        let close;
+        if (face) {
+          const gap = gapAt(x, y);
+          if (gap < CFG.MIN_GAP * u) { cands.push({ x, y, ok: false }); continue; }
+          close = -Math.abs(gap - CFG.ORBIT_GAP * u) / (0.2 * u);
+        } else {
+          close = -Math.abs(Math.hypot(x - anchor.x, y - anchor.y) - IDLE_RADIUS * u) / (0.2 * u);
+        }
+        const turn = wrapAngle(Math.atan2(y - anchor.y, x - anchor.x) - curAng) * D.orbit;
+        const prog = turn > 0.35 && turn < 2.2 ? 1 : turn > 0 ? 0.2 : -0.8;
+        const hop = Math.hypot(x - D.x, y - D.y) < CFG.MIN_HOP * u ? -1.5 : 0;
+        const c = { x, y, ok: true, prog, score: 1.3 * close + prog + hop + Math.random() * 0.4 };
+        cands.push(c);
+        if (!best || c.score > best.score) best = c;
+      }
+      if (!best) { // no free space at all: the spot farthest from the person
+        best = cands.reduce((a, c) => (personDist(c.x, c.y) > personDist(a.x, a.y) ? c : a));
+        best.prog = 0;
+      }
+      if (best.prog <= 0 || Math.random() < 0.08) D.orbit *= -1; // ran out of room going this way
+      D.tx = best.x;
+      D.ty = best.y;
+      setPath(anchor);
+    }
+
+    // A curved path (quadratic Bézier) whose middle bows away from the person,
+    // so going to the next spot looks like flying around them. The bend point
+    // stays inside the safe area, which keeps the whole curve inside it.
+    function setPath(anchor) {
+      const p0 = { x: D.x, y: D.y }, p2 = { x: D.tx, y: D.ty };
+      const mx = (p0.x + p2.x) / 2, my = (p0.y + p2.y) / 2;
+      const chord = Math.hypot(p2.x - p0.x, p2.y - p0.y) || 1;
+      let nx = -(p2.y - p0.y) / chord, ny = (p2.x - p0.x) / chord;
+      if ((mx - anchor.x) * nx + (my - anchor.y) * ny < 0) { nx = -nx; ny = -ny; }
+      const sr = safeRect();
+      const c = { x: clamp(mx + nx * CFG.CURVE * chord, sr.l, sr.r), y: clamp(my + ny * CFG.CURVE * chord, sr.b, sr.t) };
+      D.path = { p0, c, p2 };
+      D.u = 0;
+    }
+
+    function bez(u) {
+      const { p0, c, p2 } = D.path, a = (1 - u) * (1 - u), b = 2 * (1 - u) * u, d = u * u;
+      return { x: a * p0.x + b * c.x + d * p2.x, y: a * p0.y + b * c.y + d * p2.y };
+    }
+
+    // Chase a point a little ahead on the curve; full speed until the curve runs out.
+    // Returns the distance to the spot once on the last stretch, Infinity before.
+    // The curve was planned with the edge limit of that moment; turning sideways
+    // since then may have made the dragon wider, so keep the point it chases
+    // inside today's limit — otherwise it can press against the edge, stuck.
+    function followPath(maxSpeed, dt) {
+      const sr = safeRect(), look = LOOKAHEAD * U();
+      const carrot = (u) => { const q = bez(u); return { x: clamp(q.x, sr.l, sr.r), y: clamp(q.y, sr.b, sr.t) }; };
+      let q = carrot(D.u);
+      while (D.u < 1 && Math.hypot(q.x - D.x, q.y - D.y) < look) { D.u = Math.min(1, D.u + 0.01); q = carrot(D.u); }
+      steer(q.x, q.y, maxSpeed, dt, D.u < 1);
+      return D.u >= 1 ? Math.hypot(D.tx - D.x, D.ty - D.y) : Infinity;
+    }
+
+    // Fly toward (tx,ty) with momentum: limited acceleration, slows down on arrival.
+    function steer(tx, ty, maxSpeed, dt, cruising = false) {
+      const dx = tx - D.x, dy = ty - D.y, dist = Math.hypot(dx, dy);
+      const sp = cruising ? maxSpeed : maxSpeed * Math.min(1, dist / (0.12 * U()));
+      let ax = (dist > 0 ? dx / dist * sp : 0) - D.vx;
+      let ay = (dist > 0 ? dy / dist * sp : 0) - D.vy;
+      const maxA = CFG.TURN * U() * dt, a = Math.hypot(ax, ay);
+      if (a > maxA) { ax *= maxA / a; ay *= maxA / a; }
+      D.vx += ax;
+      D.vy += ay;
+      // per second, for the lean; dt is never 0 here (frame() skips those), but guard anyway
+      D.ax = dt > 0 ? ax / dt : 0;
+      D.ay = dt > 0 ? ay / dt : 0;
+      return dist;
+    }
+
+    // Beside the face, within ±FIRE_ANGLE of level, on the side the dragon is
+    // already on — from straight above or below, a dragon in side view can't
+    // point its nose at the face. Spaced by the dragon's reach at FIRE_YAW (in
+    // side view the snout sticks out much further than half its width), and if
+    // the screen edge would squeeze it into the face, it goes to the other side.
+    function attackSpot() {
+      let ux = D.x - head.x, uy = D.y - head.y;
+      const L = Math.hypot(ux, uy) || 1;
+      ux /= L; uy /= L;
+      const maxUy = Math.sin(CFG.FIRE_ANGLE * RAD);
+      if (Math.abs(uy) > maxUy) {
+        const sideX = Math.abs(ux) > 0.05 ? Math.sign(ux) : (head.x > 0 ? -1 : 1); // straight above: the roomier side
+        uy = Math.sign(uy) * maxUy;
+        ux = sideX * Math.sqrt(1 - uy * uy);
+      }
+      const fy = CFG.FIRE_YAW * RAD;
+      const lenHalf = dragonR() * extentHalf.z / extentHalf.x; // half the body length, at this size
+      const reach = Math.abs(Math.cos(fy)) * dragonR() + Math.abs(Math.sin(fy)) * lenHalf;
+      const d = head.r + CFG.FIRE_GAP * U() + reach;
+      const sr = safeRect();
+      const place = (sx) => ({ x: clamp(head.x + sx * Math.abs(ux) * d, sr.l, sr.r), y: clamp(head.y + uy * d, sr.b, sr.t) });
+      const squeezed = (p) => d - Math.hypot(p.x - head.x, p.y - head.y);
+      const sideNow = Math.sign(ux) || 1;
+      const here = place(sideNow);
+      if (squeezed(here) > 0.15 * d) {
+        const there = place(-sideNow);
+        if (squeezed(there) < squeezed(here)) return there;
+      }
+      return here;
+    }
+
+    // Where the attack is in FireBreath — the clip's own time, so the fireball
+    // leaves on the exact frame. Before the model loads: time spent attacking.
+    const fireClipTime = () => (fireAction ? fireAction.time : D.attackT * CFG.FIRE_ANIM_SPEED);
+
+    function startAttack() {
+      D.state = 'WINDUP';
+      D.attackT = 0;
+      crossfade(flyAction, fireAction);
+    }
+
+    function endAttack(face) {
+      if (D.state === 'WINDUP' || D.state === 'BREATH') crossfade(fireAction, flyAction);
+      nextSpot(face);
+      D.state = 'WANDER';
+    }
+
+    function simulate(dt, now) {
+      simTime += dt;
+      const face = faceSeen(now);
+      const u = U(), speed = CFG.SPEED * u;
+
+      // tracking lost for a while: drop the attack in progress and just circle
+      if (!face && ATTACK.includes(D.state)) endAttack(false);
+
+      const sr = safeRect();
+      D.tx = clamp(D.tx, sr.l, sr.r);
+      D.ty = clamp(D.ty, sr.b, sr.t);
+
+      // 1 while the dragon's centre is over the person (crossing), eased so turns blend
+      const over = face && personDist(D.x, D.y) < 0 ? 1 : 0;
+      D.cross += (over - D.cross) * smooth(7, dt);
+
+      switch (D.state) {
+        case 'WANDER': {
+          if (face && gapAt(D.tx, D.ty) < CFG.MIN_GAP * u) nextSpot(true); // the person walked into the spot
+          if (!D.path) setPath(anchorFor(face));
+          const boost = 1 + (CFG.CROSS_SPEED - 1) * D.cross;
+          // safety net: barely moving for a second while it should be flying — pick another spot
+          D.stalled = Math.hypot(D.vx, D.vy) < 0.03 * u ? D.stalled + dt : 0;
+          if (D.stalled > 1) { D.stalled = 0; nextSpot(face); }
+          if (followPath(speed * boost, dt) < ARRIVE * u) {
+            D.state = 'HOVER';
+            D.timer = CFG.HOVER_TIME * (0.5 + Math.random());
+          }
+          break;
+        }
+        case 'HOVER': {
+          steer(D.tx, D.ty, speed * 0.5, dt);
+          D.timer -= dt;
+          const crowded = face && gapAt(D.x, D.y) < CFG.MIN_GAP * u;
+          if (D.timer <= 0 || crowded) {
+            D.stops++;
+            if (face && CFG.ATTACKS_ENABLED && !crowded && D.stops >= CFG.ATTACK_EVERY) {
+              D.stops = 0;
+              D.state = 'APPROACH';
+            } else {
+              nextSpot(face);
+              D.state = 'WANDER';
+            }
+          }
+          break;
+        }
+        case 'APPROACH': {
+          const a = attackSpot();
+          D.tx = a.x; D.ty = a.y;
+          if (steer(a.x, a.y, speed * 1.3, dt) < ARRIVE * u) startAttack();
+          break;
+        }
+        case 'WINDUP': { // the freeze before the fireball: FireBreath frames 0 → FIRE_SPAWN_T
+          const a = attackSpot();
+          D.tx = a.x; D.ty = a.y;
+          steer(a.x, a.y, speed * 0.6, dt);
+          D.attackT += dt;
+          if (fireClipTime() >= CFG.FIRE_SPAWN_T * fireClipDuration()) {
+            spawnFireball();
+            D.state = 'BREATH';
+            D.timer = CFG.BREATH;
+          }
+          break;
+        }
+        case 'BREATH': {
+          steer(D.tx, D.ty, speed * 0.4, dt);
+          D.attackT += dt;
+          D.timer -= dt;
+          if (D.timer <= 0) endAttack(face);
+          break;
+        }
+      }
+
+      D.x += D.vx * dt;
+      D.y += D.vy * dt;
+      clampToSafe();
+
+      // ── Facing ──
+      // Yaw: sideways along the flight path, toward the person when slow, side
+      // view toward the face when firing, back to the camera when crossing.
+      // + = snout toward screen right (the model faces +Z, the camera, at 0).
+      const sp = Math.hypot(D.vx, D.vy);
+      const side = face ? (Math.sign(head.x - D.x) || 1) : (Math.sign(D.vx) || 1);
+      let yawT;
+      if (D.state === 'WINDUP' || D.state === 'BREATH') {
+        yawT = side * CFG.FIRE_YAW;
+      } else {
+        const moving = Math.min(1, sp / (0.35 * speed));
+        const cruise = (sp > 1 ? D.vx / sp : 0) * CFG.CRUISE_YAW;
+        const look = face ? side * CFG.HOVER_YAW : 0;
+        yawT = cruise * moving + look * (1 - moving);
+        const dir = Math.sign(D.vx) || side;
+        const crossYaw = dir * Math.max(CFG.CROSS_YAW, Math.abs(yawT));
+        yawT = yawT * (1 - D.cross) + crossYaw * D.cross;
+      }
+      D.yaw += (yawT - D.yaw) * smooth(5, dt);
+
+      // Pitch (+ = nose down): at the face when hovering/firing, along the path when flying.
+      const aiming = face && (D.state === 'HOVER' || D.state === 'WINDUP' || D.state === 'BREATH');
+      let pitchT = aiming
+        ? Math.atan2(D.y - head.y, Math.abs(head.x - D.x) + 1) / RAD
+        : sp > 5 ? Math.atan2(-D.vy, Math.abs(D.vx) + 1) / RAD : 0;
+      pitchT = clamp(pitchT, -CFG.AIM_PITCH, CFG.AIM_PITCH);
+      D.pitch += (pitchT - D.pitch) * smooth(4, dt);
+
+      // Lean into turns (screen plane; + = counter-clockwise, like the turn).
+      const lat = (D.vx * D.ay - D.vy * D.ax) / Math.max(sp, 20);
+      const rollT = clamp(lat / (u * 1.2), -1, 1) * CFG.BANK * 40;
+      D.roll += (rollT - D.roll) * smooth(4, dt);
+
+      // a little bob while hovering, eased in and out
+      D.bob += ((D.state === 'HOVER' ? 1 : 0) - D.bob) * smooth(3, dt);
+
+      // if a number ever goes bad, recover instead of carrying NaN forever
+      for (const k of ['x', 'y', 'vx', 'vy', 'ax', 'ay', 'yaw', 'pitch', 'roll', 'bob', 'cross']) {
+        if (!Number.isFinite(D[k])) { console.warn('dragon: reset non-finite', k); D[k] = 0; }
+      }
+
+      if (flyAction) flyAction.timeScale = CFG.ANIM_SPEED;
+      if (fireAction) fireAction.timeScale = CFG.FIRE_ANIM_SPEED;
+    }
+
+    function applyTransforms() {
+      dragonGroup.position.set(D.x, D.y + D.bob * Math.sin(simTime * 3.2) * 0.008 * U(), 0);
+      dragonGroup.scale.setScalar(dragonSize());
+      dragonGroup.rotation.z = D.roll * RAD;
+      orientGroup.rotation.set((D.pitch + CFG.PITCH_OFFSET) * RAD, D.yaw * RAD, 0);
+    }
+
+    // What the dragon covers on screen right now — a side or back view is much
+    // wider than a front view, and the wings move. Measured from every 12th
+    // animated (skinned) vertex: ~2k points, ~0.2ms. Until the model loads, the
+    // placeholder box's 8 corners.
+    const VERTEX_STRIDE = 12;
+    const corner = new THREE.Vector3();
+    function measureExtents() {
+      dragonGroup.updateMatrixWorld(true);
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      const grow = (v) => {
+        if (v.x < minX) minX = v.x;
+        if (v.x > maxX) maxX = v.x;
+        if (v.y < minY) minY = v.y;
+        if (v.y > maxY) maxY = v.y;
+      };
+      if (skinnedMeshes.length) {
+        for (const mesh of skinnedMeshes) {
+          const count = mesh.geometry.attributes.position.count;
+          for (let i = 0; i < count; i += VERTEX_STRIDE) grow(mesh.getVertexPosition(i, corner).applyMatrix4(mesh.matrixWorld));
+        }
+      } else {
+        const m = extentObj.matrixWorld;
+        for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+          grow(corner.set(sx * extentHalf.x, sy * extentHalf.y, sz * extentHalf.z).applyMatrix4(m));
+        }
+      }
+      const p = dragonGroup.position;
+      if ([minX, maxX, minY, maxY].every(Number.isFinite)) {
+        ext.l = p.x - minX; ext.r = maxX - p.x; ext.b = p.y - minY; ext.t = maxY - p.y;
+      }
+    }
 
     // ── Fireballs ─────────────────────────────────────────────────
     const fireballs = [];
@@ -561,78 +863,44 @@
     const fireOrigin = new THREE.Vector3();
 
     function spawnFireball() {
-      // From the jaw's live, animated world position — not the pivot. Falls
-      // back to the pivot if the model (or its jaw bone) isn't there.
-      let originX = dX, originY = dY;
+      // From the jaw's live, animated world position; without it, the snout side of the box.
       if (jawBone) {
-        dragonGroup.updateMatrixWorld(true); // mixer.update() already ran this frame — push it into the matrices
+        dragonGroup.updateMatrixWorld(true);
         jawBone.getWorldPosition(fireOrigin);
-        originX = fireOrigin.x;
-        originY = fireOrigin.y;
+      } else {
+        fireOrigin.set(D.x + (Math.sign(D.yaw) || 1) * ext.r, D.y, 0);
       }
-
       const mat  = new THREE.MeshBasicMaterial({ color: 0xff6600, transparent: true, opacity: 1 });
       const mesh = new THREE.Mesh(fireballGeo, mat);
-      mesh.scale.setScalar(CFG.FIREBALL_SIZE);
-      mesh.position.set(originX, originY, 0);
+      mesh.scale.setScalar(CFG.FIREBALL_SIZE * U());
+      mesh.position.set(fireOrigin.x, fireOrigin.y, 0);
+      mesh.renderOrder = 500;
       scene.add(mesh);
-
-      const dist = Math.hypot(headX - originX, headY - originY) || 1;
+      const dist = Math.hypot(head.x - fireOrigin.x, head.y - fireOrigin.y) || 1;
+      const v = CFG.FIRE_SPEED * U();
       fireballs.push({
         mesh, mat,
-        vx: ((headX - originX) / dist) * CFG.FIRE_SPEED,
-        vy: ((headY - originY) / dist) * CFG.FIRE_SPEED,
+        vx: (head.x - fireOrigin.x) / dist * v,
+        vy: (head.y - fireOrigin.y) / dist * v,
         life: CFG.FIREBALL_LIFE, maxLife: CFG.FIREBALL_LIFE,
       });
     }
 
-    // ── Attack transitions ───────────────────────────────────────
-    function setRetreatTarget() {
-      // straight away from the head (the parking spot is beside it, so
-      // "away from the anchor" could point anywhere, even at the person)
-      retreatOX = dX;
-      retreatOY = dY;
-      const dx  = dX - headX;
-      const dy  = dY - headY;
-      const len = Math.hypot(dx, dy) || 1;
-      retreatTX = dX + (dx / len) * CFG.RETREAT_DIST;
-      retreatTY = dY + (dy / len) * CFG.RETREAT_DIST;
-    }
-
-    function triggerFire() {
-      setRetreatTarget();
-      fireStartTime = performance.now();
-      crossfade(flyAction, fireAction);
-      if (fireAction) fireAction.timeScale = CFG.ANIM_SPEED_RETREAT;
-
-      if (!CFG.FIRING_ENABLED) {
-        spawnFireball();
-        state = S.RETREATING;
-        return;
+    function updateFireballs(dt) {
+      for (let i = fireballs.length - 1; i >= 0; i--) {
+        const fb = fireballs[i];
+        fb.mesh.position.x += fb.vx * dt;
+        fb.mesh.position.y += fb.vy * dt;
+        fb.life -= dt;
+        fb.mat.opacity = Math.max(0, fb.life / fb.maxLife);
+        // flies into the face rather than vanishing at its edge
+        const hit = head.ok && Math.hypot(fb.mesh.position.x - head.x, fb.mesh.position.y - head.y) < head.r * 0.35;
+        if (fb.life <= 0 || hit) {
+          scene.remove(fb.mesh);
+          fb.mat.dispose();
+          fireballs.splice(i, 1);
+        }
       }
-      state = S.FIRING; // holds position until FireBreath reaches FIRE_SPAWN_T
-    }
-
-    function finishAttack() {
-      state = S.RETURNING;
-      crossfade(fireAction, flyAction);
-      if (flyAction) flyAction.timeScale = CFG.ANIM_SPEED_CHASE;
-    }
-
-    // Tracking lost for a while: drop the attack in progress, rather than leave
-    // it frozen mid-air to resume (and fire instantly) whenever tracking returns.
-    function cancelAttack() {
-      if (state === S.FIRING || state === S.RETREATING) crossfade(fireAction, flyAction);
-      state = S.APPROACHING;
-    }
-
-    // The dragon parks on whichever side of the head has more screen room. The
-    // side only flips once the head is past the dead zone toward the dragon's
-    // side, so it doesn't flip-flop while the person stands near the middle.
-    function updateSide() {
-      const edge = CFG.SIDE_DEADZONE * W / 2;
-      if (side === 1 && headX > edge) side = -1;
-      else if (side === -1 && headX < -edge) side = 1;
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -643,140 +911,72 @@
 
     function animate() {
       requestAnimationFrame(animate);
-      // clamped: the first frame after a background tab can be seconds long
-      const delta = Math.min(clock.getDelta(), 0.1);
-      const dt60 = delta * 60;
-      // a per-frame-@60fps lerp factor, corrected for the real frame time
-      const ease = (l) => 1 - Math.pow(1 - l, dt60);
+      frame(Math.min(clock.getDelta(), 0.1)); // clamped: the first frame after a background tab can be seconds long
+    }
 
-      if (mixer) mixer.update(delta);
+    function frame(dt) {
+      // Two frames can share a timestamp (dt = 0): skip the simulation for those —
+      // the lean is acceleration ÷ dt — but still draw.
+      if (dt > 0) {
+        if (mixer) mixer.update(dt);
+        simulate(dt, performance.now());
+        updateFireballs(dt);
+      }
       for (const m of modelMaterials) m.envMapIntensity = CFG.ENV_INTENSITY;
-
-      if (modelRoot) {
-        modelRoot.position.set(
-          modelBasePos.x + CFG.MODEL_OFFSET_X * modelWidth,
-          modelBasePos.y + CFG.MODEL_OFFSET_Y * modelWidth,
-          modelBasePos.z + CFG.MODEL_OFFSET_Z * modelWidth
-        );
-      }
-
-      if (!poseDetected && state !== S.APPROACHING
-          && performance.now() - lastPoseTime > POSE_LOST_RESET_MS) {
-        cancelAttack();
-      }
-
-      if (poseDetected) {
-        if (!hasEntered) {
-          // enter from the screen edge on the side it'll park on, so it never
-          // has to fly across the face to get there
-          hasEntered = true;
-          side = headX > 0 ? -1 : 1;
-          dX = side * (W / 2 + 0.6 * CFG.SCALE_NEAR * headSize);
-          dY = headY;
-        }
-
-        updateSide();
-        const parkDist = CFG.SIDE_OFFSET * CFG.SCALE_NEAR * headSize;
-        const elev = THREE.MathUtils.degToRad(CFG.SIDE_ELEV);
-        anchorX = headX + side * Math.cos(elev) * parkDist;
-        anchorY = headY + Math.sin(elev) * parkDist;
-
-        const dist = Math.hypot(dX - anchorX, dY - anchorY);
-
-        // size: t = 0 when far (dist ≥ CHASE_MAX), 1 at fire distance
-        const t = CFG.SCALE_BY_DISTANCE
-          ? THREE.MathUtils.clamp(1 - (dist - CFG.FIRE_DIST) / (CFG.CHASE_MAX - CFG.FIRE_DIST), 0, 1)
-          : 1;
-        dragonGroup.scale.setScalar((CFG.SCALE_FAR + t * (CFG.SCALE_NEAR - CFG.SCALE_FAR)) * headSize);
-
-        // face the head — the fire's target — not the parking spot beside it
-        const targetYaw = (headX < dX) ? -CFG.YAW_ANGLE : CFG.YAW_ANGLE;
-        dragonGroup.rotation.y += (targetYaw - dragonGroup.rotation.y) * ease(CFG.YAW_LERP);
-        dragonGroup.rotation.z = Math.sin(Date.now() * CFG.BANK_SPEED) * CFG.BANK_AMPLITUDE + CFG.ROLL_OFFSET;
-        dragonGroup.rotation.x = CFG.PITCH_OFFSET;
-
-        if (state === S.APPROACHING || state === S.RETURNING) {
-          const k = ease(CFG.LERP_CHASE);
-          dX += (anchorX - dX) * k;
-          dY += (anchorY - dY) * k;
-          dragonMat.color.setHex(state === S.APPROACHING ? 0x44ff22 : 0xff4400); // placeholder only
-          if (flyAction) flyAction.timeScale = CFG.ANIM_SPEED_CHASE;
-
-          if (dist < CFG.FIRE_DIST) triggerFire();
-
-        } else if (state === S.FIRING) {
-          // holds position — FireBreath's rear-back wind-up — until the spawn frame
-          dragonMat.color.setHex(0xffaa00);
-          if (fireAction) fireAction.timeScale = CFG.ANIM_SPEED_RETREAT;
-
-          if (fireClipTime() >= CFG.FIRE_SPAWN_T * fireClipDuration()) {
-            spawnFireball();
-            state = S.RETREATING;
-          }
-
-        } else if (state === S.RETREATING) {
-          const k = ease(CFG.LERP_RETREAT);
-          dX += (retreatTX - dX) * k;
-          dY += (retreatTY - dY) * k;
-          dragonMat.color.setHex(0xff4400);
-          if (fireAction) fireAction.timeScale = CFG.ANIM_SPEED_RETREAT;
-
-          // the pull-back itself takes ~half a second — hold there until
-          // FireBreath has played through its breathe phase before flying back
-          const arrived = Math.hypot(dX - retreatTX, dY - retreatTY) < 18;
-          if (arrived && fireClipTime() >= CFG.FIRE_END_T * fireClipDuration()) finishAttack();
-        }
-
-        dragonGroup.position.set(dX, dY, 0);
-      }
-
-      for (let i = fireballs.length - 1; i >= 0; i--) {
-        const fb = fireballs[i];
-        fb.mesh.position.x += fb.vx * dt60;
-        fb.mesh.position.y += fb.vy * dt60;
-        fb.life -= dt60;
-        fb.mat.opacity = Math.max(0, fb.life / fb.maxLife);
-        if (fb.life <= 0) {
-          scene.remove(fb.mesh);
-          fb.mat.dispose();
-          fireballs.splice(i, 1);
-        }
-      }
-
+      applyTransforms();
+      measureExtents();
+      // turning changes how much screen the dragon covers — clamp again with this frame's measurement
+      clampToSafe();
+      applyTransforms();
       if (DEBUG) {
         updateGizmos();
-        updateDebugPanel(delta);
+        updateDebugPanel(dt);
       }
-
       renderer.render(scene, cam3d);
     }
 
     function updateGizmos() {
-      headGizmo.position.set(headX, headY, 0);
-      anchorGizmo.position.set(anchorX, anchorY, 0);
-      fireRing.position.set(anchorX, anchorY, 0);
-      chaseMaxRing.position.set(anchorX, anchorY, 0);
-      for (const g of [headGizmo, anchorGizmo, fireRing, chaseMaxRing, chaseLine, headBoxGizmo, headSizeGizmo]) {
-        g.visible = poseDetected;
+      const face = faceSeen(performance.now()), u = U(), dr = dragonR();
+      for (const k of ['head', 'body', 'noParkC', 'noParkR', 'orbitC', 'orbitR']) g[k].visible = face;
+      if (face) {
+        setLinePoints(g.head, circlePts(head.x, head.y, head.r));
+        setLinePoints(g.body, rectPts(body.l, body.r, body.b, body.t));
+        // lines for the dragon's CENTRE: the person grown by the dragon's radius + the gap
+        const np = dr + CFG.MIN_GAP * u, op = dr + CFG.ORBIT_GAP * u;
+        setLinePoints(g.noParkC, circlePts(head.x, head.y, head.r + np));
+        setLinePoints(g.noParkR, rectPts(body.l - np, body.r + np, body.b - np, body.t + np));
+        setLinePoints(g.orbitC, circlePts(head.x, head.y, head.r + op));
+        setLinePoints(g.orbitR, rectPts(body.l - op, body.r + op, body.b - op, body.t + op));
       }
 
-      if (poseDetected) {
-        const hw = headW / 2, hh = headH / 2;
-        setLinePoints(headBoxGizmo, [
-          [headX - hw, headY + hh], [headX + hw, headY + hh], [headX + hw, headY - hh],
-          [headX - hw, headY - hh], [headX - hw, headY + hh],
-        ]);
-        setLinePoints(headSizeGizmo, [[eyeSX, eyeSY], [mouthSX, mouthSY]]);
-        setLinePoints(chaseLine, [[dX, dY], [headX, headY]]);
+      const over = CFG.EDGE_OVERHANG * dragonSize();
+      setLinePoints(g.edge, rectPts(-W / 2 - over, W / 2 + over, -H / 2 - over, H / 2 + over));
+      const p = dragonGroup.position;
+      setLinePoints(g.screenBox, rectPts(p.x - ext.l, p.x + ext.r, p.y - ext.b, p.y + ext.t));
+      g.pivot.position.set(D.x, D.y, 0);
+
+      const attacking = ATTACK.includes(D.state);
+      g.attack.visible = attacking;
+      g.spot.visible = !attacking;
+      g.attack.position.set(D.tx, D.ty, 0);
+      g.spot.position.set(D.tx, D.ty, 0);
+      if (D.state === 'WANDER' && D.path) {
+        const pts = [[D.x, D.y]];
+        for (let i = 0; i <= PATH_SAMPLES; i++) {
+          const q = bez(D.u + (1 - D.u) * (i / PATH_SAMPLES));
+          pts.push([q.x, q.y]);
+        }
+        setLinePoints(g.path, pts);
+      } else {
+        setLinePoints(g.path, [[D.x, D.y], [D.tx, D.ty]]);
       }
+      g.path.material.color.setHex(attacking ? GIZMO.attack : GIZMO.path);
 
-      dragonGizmo.position.set(dX, dY, 0);
-
-      const attacking = state === S.FIRING || state === S.RETREATING;
-      retreatGizmo.position.set(retreatTX, retreatTY, 0);
-      retreatRing.position.set(retreatOX, retreatOY, 0);
-      retreatGizmo.visible = attacking;
-      retreatRing.visible = attacking;
+      const pos = candGeo.attributes.position;
+      let n = 0;
+      for (const c of cands) if (c.ok && n < MAX_CANDS) pos.setXYZ(n++, c.x, c.y, 0);
+      pos.needsUpdate = true;
+      candGeo.setDrawRange(0, n);
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -800,52 +1000,47 @@
 
     const DEFAULT_CFG = { ...CFG };
 
-    // Order follows FLOW.md: stage 1 → 2 → 3, then what applies throughout.
+    // Same groups and names as the Dragon Flight Sandbox. (× מסך) = × the screen's short side.
     const TUNABLES = [
-      { key: 'LERP_CHASE',         group: 'שלב 1: התקרבות',    label: 'LERP_CHASE — מהירות התקרבות/חזרה (לפריים @60fps)',   min: 0.001, max: 0.05,  step: 0.001 },
-      { key: 'ANIM_SPEED_CHASE',   group: 'שלב 1: התקרבות',    label: 'ANIM_SPEED_CHASE — קצב אנימציית Fly',                min: 0.1,   max: 2,     step: 0.05  },
+      { key: 'DRAGON_SIZE',     group: 'דרקון',      label: 'DRAGON_SIZE — גודל הדרקון (× מסך). הגודל היחיד, לא תלוי בפנים', min: 0.1, max: 0.8, step: 0.01 },
+      { key: 'EDGE_OVERHANG',   group: 'דרקון',      label: 'EDGE_OVERHANG — כמה מהדרקון מותר לצאת מהמסך (× גודלו). 0 = תמיד בפנים', min: -0.2, max: 0.4, step: 0.01 },
 
-      // FIRE_SPAWN_T / FIRE_END_T are frame sliders in their own block below
-      // (dbg-firesync), so their range follows the clip's actual length.
-      { key: 'FIRE_DIST',          group: 'שלב 2: הכנה לירייה', label: 'FIRE_DIST — מרחק מה-ANCHOR שמפעיל התקפה (px)',      min: 20,    max: 400,   step: 5     },
+      { key: 'SPEED',           group: 'תעופה',      label: 'SPEED — מהירות תעופה (מסכים לשנייה)',                   min: 0.1, max: 1.2, step: 0.01 },
+      { key: 'TURN',            group: 'תעופה',      label: 'TURN — כמה חד הוא משנה כיוון (נמוך = קשתות עצלות)',     min: 0.3, max: 4,   step: 0.05 },
+      { key: 'CURVE',           group: 'תעופה',      label: 'CURVE — כמה המסלול מתעגל סביב האדם (0 = קו ישר)',       min: 0,   max: 1,   step: 0.05 },
+      { key: 'CROSS_SPEED',     group: 'תעופה',      label: 'CROSS_SPEED — האצה כשהוא חוצה מעל האדם',                min: 1,   max: 3,   step: 0.05 },
+      { key: 'HOVER_TIME',      group: 'תעופה',      label: 'HOVER_TIME — זמן ריחוף ממוצע בכל נקודה (שניות)',        min: 0,   max: 3,   step: 0.1  },
+      { key: 'ANIM_SPEED',      group: 'תעופה',      label: 'ANIM_SPEED — קצב אנימציית Fly',                         min: 0.1, max: 2,   step: 0.05 },
+      { key: 'ANIM_XFADE',      group: 'תעופה',      label: 'ANIM_XFADE — משך המעבר Fly↔FireBreath (שניות)',         min: 0,   max: 1,   step: 0.01 },
 
-      { key: 'FIRE_SPEED',         group: 'שלב 3: ירי ונסיגה', label: 'FIRE_SPEED — מהירות כדור אש (px לפריים @60fps)',     min: 1,     max: 20,    step: 0.5   },
-      { key: 'FIREBALL_SIZE',      group: 'שלב 3: ירי ונסיגה', label: 'FIREBALL_SIZE — רדיוס כדור האש (px)',               min: 4,     max: 60,    step: 1     },
-      { key: 'FIREBALL_LIFE',      group: 'שלב 3: ירי ונסיגה', label: 'FIREBALL_LIFE — משך חיים (פריימים @60fps)',          min: 10,    max: 200,   step: 5     },
-      { key: 'RETREAT_DIST',       group: 'שלב 3: ירי ונסיגה', label: 'RETREAT_DIST — מרחק נסיגה, הרחק מהראש (px)',         min: 20,    max: 600,   step: 5     },
-      { key: 'LERP_RETREAT',       group: 'שלב 3: ירי ונסיגה', label: 'LERP_RETREAT — מהירות נסיגה (לפריים @60fps)',        min: 0.005, max: 0.15,  step: 0.001 },
-      { key: 'ANIM_SPEED_RETREAT', group: 'שלב 3: ירי ונסיגה', label: 'ANIM_SPEED_RETREAT — קצב אנימציית FireBreath',       min: 0.1,   max: 3,     step: 0.05  },
+      { key: 'ORBIT_GAP',       group: 'סיבוב סביב האדם', label: 'ORBIT_GAP — המרחק המועדף מהאדם (× מסך)',             min: 0,    max: 0.5,  step: 0.01  },
+      { key: 'MIN_GAP',         group: 'סיבוב סביב האדם', label: 'MIN_GAP — הכי קרוב שמותר לחנות ליד האדם (× מסך)',     min: 0,    max: 0.25, step: 0.01  },
+      { key: 'MIN_HOP',         group: 'סיבוב סביב האדם', label: 'MIN_HOP — מרחק מינימלי לנקודה הבאה (× מסך)',          min: 0.05, max: 0.8,  step: 0.01  },
+      { key: 'BODY_PAD',        group: 'סיבוב סביב האדם', label: 'BODY_PAD — ריפוד סביב נקודות הגוף (× מסך)',           min: 0,    max: 0.15, step: 0.005 },
+      { key: 'TRACK_SMOOTH',    group: 'סיבוב סביב האדם', label: 'TRACK_SMOOTH — החלקת המעקב (נמוך = יציב ואיטי)',      min: 0.05, max: 1,    step: 0.01  },
 
-      { key: 'ANIM_XFADE',         group: 'מעברי אנימציה',     label: 'ANIM_XFADE — משך המעבר Fly↔FireBreath (שניות)',     min: 0,     max: 1,     step: 0.01  },
+      { key: 'ATTACK_EVERY',    group: 'התקפה',      label: 'ATTACK_EVERY — כל כמה עצירות הוא תוקף',                 min: 1,     max: 6,   step: 1     },
+      { key: 'FIRE_GAP',        group: 'התקפה',      label: 'FIRE_GAP — כמה קרוב לפנים הוא יורה (× מסך)',             min: 0,     max: 0.2, step: 0.01  },
+      { key: 'FIRE_ANGLE',      group: 'התקפה',      label: 'FIRE_ANGLE — כמה מעל/מתחת לגובה הפנים מותר לירות (°)',  min: 0,     max: 60,  step: 1     },
+      { key: 'BREATH',          group: 'התקפה',      label: 'BREATH — כמה זמן נשאר אחרי היריקה (שניות)',             min: 0,     max: 3,   step: 0.05  },
+      { key: 'FIRE_ANIM_SPEED', group: 'התקפה',      label: 'FIRE_ANIM_SPEED — קצב אנימציית FireBreath',             min: 0.1,   max: 3,   step: 0.05  },
+      { key: 'FIRE_SPEED',      group: 'התקפה',      label: 'FIRE_SPEED — מהירות כדור האש (מסכים לשנייה)',            min: 0.2,   max: 4,   step: 0.05  },
+      { key: 'FIREBALL_SIZE',   group: 'התקפה',      label: 'FIREBALL_SIZE — רדיוס כדור האש (× מסך)',                 min: 0.005, max: 0.1, step: 0.005 },
+      { key: 'FIREBALL_LIFE',   group: 'התקפה',      label: 'FIREBALL_LIFE — משך חיי כדור האש (שניות)',               min: 0.2,   max: 4,   step: 0.05  },
 
-      { key: 'SIDE_OFFSET',        group: 'מיקום ליד הראש',    label: 'SIDE_OFFSET — מרחק החניה מהראש (× רוחב הדרקון)',     min: 0,     max: 2,     step: 0.05  },
-      { key: 'SIDE_ELEV',          group: 'מיקום ליד הראש',    label: 'SIDE_ELEV — גובה ביחס לראש (°, + = מעל)',             min: -60,   max: 60,    step: 1     },
-      { key: 'SIDE_DEADZONE',      group: 'מיקום ליד הראש',    label: 'SIDE_DEADZONE — אזור מרכזי שבו הצד לא מתחלף (× רוחב מסך)', min: 0, max: 0.8,  step: 0.02  },
+      { key: 'CRUISE_YAW',      group: 'כיווניות',   label: 'CRUISE_YAW — סיבוב הצידה לכיוון התעופה (°)',             min: 0,   max: 90,  step: 1    },
+      { key: 'HOVER_YAW',       group: 'כיווניות',   label: 'HOVER_YAW — פנייה לאדם בזמן ריחוף (°)',                  min: 0,   max: 90,  step: 1    },
+      { key: 'CROSS_YAW',       group: 'כיווניות',   label: 'CROSS_YAW — סיבוב כשהוא חוצה מעל האדם; מעל 90 רואים גב (°)', min: 0, max: 180, step: 1  },
+      { key: 'FIRE_YAW',        group: 'כיווניות',   label: 'FIRE_YAW — פנייה לפנים בזמן ירי; 90 = פרופיל מלא (°)',   min: 0,   max: 90,  step: 1    },
+      { key: 'AIM_PITCH',       group: 'כיווניות',   label: 'AIM_PITCH — הטיית אף מקסימלית למעלה/למטה (°)',           min: 0,   max: 70,  step: 1    },
+      { key: 'BANK',            group: 'כיווניות',   label: 'BANK — כמה הוא נוטה לתוך פניות',                         min: 0,   max: 1,   step: 0.05 },
+      { key: 'PITCH_OFFSET',    group: 'כיווניות',   label: 'PITCH_OFFSET — הטיית אף קבועה (°)',                       min: -30, max: 30,  step: 1    },
 
-      { key: 'SCALE_FAR',          group: 'גודל',              label: 'SCALE_FAR — גודל רחוק (× ראש)',                      min: 0,     max: 20,    step: 0.1   },
-      { key: 'SCALE_NEAR',         group: 'גודל',              label: 'SCALE_NEAR — גודל קרוב (× ראש)',                     min: 0,     max: 20,    step: 0.1   },
-      { key: 'CHASE_MAX',          group: 'גודל',              label: 'CHASE_MAX — מרחק לגודל מינימלי (px)',                min: 200,   max: 2000,  step: 10    },
-      { key: 'HEAD_SIZE_SMOOTH',   group: 'גודל',              label: 'HEAD_SIZE_SMOOTH — החלקת גודל הראש (נמוך = יציב, איטי)', min: 0.02, max: 1,   step: 0.01  },
-
-      { key: 'YAW_ANGLE',          group: 'כיווניות',          label: 'YAW_ANGLE — זווית פנייה מקס׳ לכיוון הראש (rad)',    min: 0,     max: 1.57,  step: 0.02  },
-      { key: 'YAW_LERP',           group: 'כיווניות',          label: 'YAW_LERP — חדות הפנייה (לפריים @60fps)',             min: 0.005, max: 0.3,   step: 0.005 },
-      { key: 'ROLL_OFFSET',        group: 'כיווניות',          label: 'ROLL_OFFSET — הטיה קבועה (rad)',                     min: -0.5,  max: 0.5,   step: 0.01  },
-      { key: 'PITCH_OFFSET',       group: 'כיווניות',          label: 'PITCH_OFFSET — הטיית אף קבועה (rad)',                min: -0.5,  max: 0.5,   step: 0.01  },
-      { key: 'BANK_AMPLITUDE',     group: 'כיווניות',          label: 'BANK_AMPLITUDE — זווית תנודת idle (rad)',            min: 0,     max: 0.6,   step: 0.01  },
-      { key: 'BANK_SPEED',         group: 'כיווניות',          label: 'BANK_SPEED — קצב תנודת idle',                        min: 0,     max: 0.01,  step: 0.0001},
-
-      { key: 'ENV_INTENSITY',      group: 'מראה',              label: 'ENV_INTENSITY — תאורת סביבה/השתקפויות על המודל',     min: 0,     max: 2,     step: 0.05  },
+      { key: 'ENV_INTENSITY',   group: 'מראה',       label: 'ENV_INTENSITY — תאורת סביבה/השתקפויות על המודל',         min: 0,   max: 2,   step: 0.05 },
     ];
 
     const TOGGLES = [
-      { key: 'FIRING_ENABLED',    label: 'FIRING_ENABLED — "נשימה" לפני הירי (עצירה + השהייה). כבוי = יורק מיד, בלי עצירה' },
-      { key: 'SCALE_BY_DISTANCE', label: 'SCALE_BY_DISTANCE — גודל תלוי-מרחק (FAR..NEAR). כבוי = גודל קבוע לפי SCALE_NEAR' },
-    ];
-
-    // Shown as frame numbers of FireBreath; stored as fractions of its duration.
-    const FRAME_SLIDERS = [
-      { key: 'FIRE_SPAWN_T', label: 'FIRE_SPAWN_T — פריים שבו יוצא כדור האש' },
-      { key: 'FIRE_END_T',   label: 'FIRE_END_T — פריים שממנו חוזרים לתעופה (אחרי הנסיגה)' },
+      { key: 'ATTACKS_ENABLED', label: 'ATTACKS_ENABLED — התקפות. כבוי = רק מסתובב (נוח לכיוון הסיבוב)' },
     ];
 
     dbgToggles.innerHTML = TOGGLES.map((t) => `
@@ -858,27 +1053,6 @@
     TOGGLES.forEach((t) => {
       document.getElementById(`toggle-${t.key}`).addEventListener('change', (e) => {
         CFG[t.key] = e.target.checked;
-        renderTuningValues();
-      });
-    });
-
-    // MODEL_OFFSET — free-form XYZ number fields, not sliders
-    const dbgModelOffset = document.getElementById('dbg-modeloffset');
-    const OFFSET_AXES = ['X', 'Y', 'Z'];
-    dbgModelOffset.innerHTML = `
-      <div class="dbg-tune-group">כיול נקודת הציר (pivot) — לרוב 0</div>
-      <div class="dbg-tune-label" style="margin-bottom:5px;">MODEL_OFFSET — מזיז את המודל ביחס לנקודת הציר שלו, בצירים של המודל (מסתובב איתו). כשבר מרוחב הגוף. לא למיקום ליד הראש — לזה יש SIDE_OFFSET</div>
-      <div class="dbg-vec-row">
-        ${OFFSET_AXES.map((axis) => `
-          <label>${axis}
-            <input type="number" id="tune-MODEL_OFFSET_${axis}" step="0.01" value="${CFG[`MODEL_OFFSET_${axis}`]}">
-          </label>
-        `).join('')}
-      </div>
-    `;
-    OFFSET_AXES.forEach((axis) => {
-      document.getElementById(`tune-MODEL_OFFSET_${axis}`).addEventListener('input', (e) => {
-        CFG[`MODEL_OFFSET_${axis}`] = parseFloat(e.target.value) || 0;
         renderTuningValues();
       });
     });
@@ -899,14 +1073,8 @@
       `;
     }).join('');
 
-    // these sliders change a ring's radius, not just its position
-    const RING_BY_KEY = { FIRE_DIST: fireRing, RETREAT_DIST: retreatRing, CHASE_MAX: chaseMaxRing };
-
     let clipFrameCount = Math.max(1, Math.round(CFG.CLIP_FPS * fireClipDuration()));
-
-    function frameLabel(key) {
-      return `frame ${Math.round(CFG[key] * clipFrameCount)} / ${clipFrameCount}`;
-    }
+    const spawnFrameLabel = () => `frame ${Math.round(CFG.FIRE_SPAWN_T * clipFrameCount)} / ${clipFrameCount}`;
 
     function renderTuningValues() {
       TUNABLES.forEach((t) => {
@@ -915,9 +1083,8 @@
       dbgValues.textContent = [
         ...TOGGLES.map((t) => `${t.key} = ${CFG[t.key]}`),
         ...TUNABLES.map((t) => `${t.key} = ${fmt(CFG[t.key])}`),
-        ...OFFSET_AXES.map((a) => `MODEL_OFFSET_${a} = ${fmt(CFG[`MODEL_OFFSET_${a}`])}`),
         `CLIP_FPS = ${CFG.CLIP_FPS}`,
-        ...FRAME_SLIDERS.map((f) => `${f.key} = ${CFG[f.key].toFixed(4)} (${frameLabel(f.key)})`),
+        `FIRE_SPAWN_T = ${CFG.FIRE_SPAWN_T.toFixed(4)} (${spawnFrameLabel()})`,
       ].join('\n');
     }
 
@@ -931,50 +1098,41 @@
           <span class="dbg-tune-value" id="tune-val-CLIP_FPS"></span>
         </div>
       </div>
-      ${FRAME_SLIDERS.map((f) => `
-        <div class="dbg-tune-row">
-          <div class="dbg-tune-label">${f.label}</div>
-          <div class="dbg-tune-controls">
-            <input type="range" id="tune-${f.key}" min="0" max="${clipFrameCount}" step="1" value="0">
-            <span class="dbg-tune-value" id="tune-val-${f.key}"></span>
-          </div>
+      <div class="dbg-tune-row">
+        <div class="dbg-tune-label">FIRE_SPAWN_T — פריים שבו יוצא כדור האש (וגם אורך הקיפאון לפניו)</div>
+        <div class="dbg-tune-controls">
+          <input type="range" id="tune-FIRE_SPAWN_T" min="0" max="${clipFrameCount}" step="1" value="0">
+          <span class="dbg-tune-value" id="tune-val-FIRE_SPAWN_T"></span>
         </div>
-      `).join('')}
+      </div>
     `;
 
-    // Recomputes the frame count (clip duration × CLIP_FPS) and re-labels the
-    // frame sliders. The stored fractions stay put; only their frame numbers move.
-    function updateFrameSliders() {
+    // Recomputes the frame count (clip duration × CLIP_FPS); the stored fraction stays put.
+    function updateFrameSlider() {
       clipFrameCount = Math.max(1, Math.round(fireClipDuration() * CFG.CLIP_FPS));
       document.getElementById('tune-val-CLIP_FPS').textContent = CFG.CLIP_FPS;
-      for (const f of FRAME_SLIDERS) {
-        const slider = document.getElementById(`tune-${f.key}`);
-        slider.max = clipFrameCount;
-        const frame = Math.min(clipFrameCount, Math.round(CFG[f.key] * clipFrameCount));
-        slider.value = frame;
-        document.getElementById(`tune-val-${f.key}`).textContent = `${frame} / ${clipFrameCount}`;
-      }
+      const slider = document.getElementById('tune-FIRE_SPAWN_T');
+      slider.max = clipFrameCount;
+      const f = Math.min(clipFrameCount, Math.round(CFG.FIRE_SPAWN_T * clipFrameCount));
+      slider.value = f;
+      document.getElementById('tune-val-FIRE_SPAWN_T').textContent = `${f} / ${clipFrameCount}`;
     }
 
     document.getElementById('tune-CLIP_FPS').addEventListener('input', (e) => {
       CFG.CLIP_FPS = parseFloat(e.target.value);
-      updateFrameSliders();
+      updateFrameSlider();
       renderTuningValues();
     });
-
-    FRAME_SLIDERS.forEach((f) => {
-      document.getElementById(`tune-${f.key}`).addEventListener('input', (e) => {
-        const frame = parseInt(e.target.value, 10);
-        CFG[f.key] = frame / clipFrameCount;
-        document.getElementById(`tune-val-${f.key}`).textContent = `${frame} / ${clipFrameCount}`;
-        renderTuningValues();
-      });
+    document.getElementById('tune-FIRE_SPAWN_T').addEventListener('input', (e) => {
+      const f = parseInt(e.target.value, 10);
+      CFG.FIRE_SPAWN_T = f / clipFrameCount;
+      document.getElementById('tune-val-FIRE_SPAWN_T').textContent = `${f} / ${clipFrameCount}`;
+      renderTuningValues();
     });
 
     TUNABLES.forEach((t) => {
       document.getElementById(`tune-${t.key}`).addEventListener('input', (e) => {
         CFG[t.key] = parseFloat(e.target.value);
-        if (RING_BY_KEY[t.key]) setRingRadius(RING_BY_KEY[t.key], CFG[t.key]);
         renderTuningValues();
       });
     });
@@ -983,21 +1141,18 @@
       CFG = { ...DEFAULT_CFG };
       TUNABLES.forEach((t) => { document.getElementById(`tune-${t.key}`).value = CFG[t.key]; });
       TOGGLES.forEach((t) => { document.getElementById(`toggle-${t.key}`).checked = CFG[t.key]; });
-      OFFSET_AXES.forEach((a) => { document.getElementById(`tune-MODEL_OFFSET_${a}`).value = CFG[`MODEL_OFFSET_${a}`]; });
       document.getElementById('tune-CLIP_FPS').value = CFG.CLIP_FPS;
-      updateFrameSliders();
-      Object.entries(RING_BY_KEY).forEach(([key, ring]) => setRingRadius(ring, CFG[key]));
+      updateFrameSlider();
       renderTuningValues();
     });
 
-    updateFrameSliders();
+    updateFrameSlider();
     renderTuningValues();
 
     function setDebug(on) {
       DEBUG = on;
       dbgPanel.hidden = !DEBUG;
       debugGroup.visible = DEBUG;
-      bboxHelper.visible = DEBUG;
       statusEl.hidden = !(DEBUG || statusIsError);
     }
     setDebug(DEBUG);
@@ -1026,43 +1181,46 @@
 
     // Rebuilding the panel's HTML every frame is wasteful — ~10Hz is plenty to read.
     let lastPanelUpdate = 0;
+    const STATE_LABEL = {
+      WANDER: 'WANDER — טס לנקודה הבאה', HOVER: 'HOVER — מרחף', APPROACH: 'APPROACH — נכנס להתקפה',
+      WINDUP: 'WINDUP — קיפאון לפני ירי', BREATH: 'BREATH — יורק אש',
+    };
 
-    function updateDebugPanel(delta) {
-      if (delta > 0) fps = fps ? fps * 0.9 + (1 / delta) * 0.1 : 1 / delta;
+    function updateDebugPanel(dt) {
+      if (dt > 0) fps = fps ? fps * 0.9 + (1 / dt) * 0.1 : 1 / dt;
       const now = performance.now();
       if (now - lastPanelUpdate < 100) return;
       lastPanelUpdate = now;
 
-      const dist = Math.hypot(dX - anchorX, dY - anchorY);
+      const face = faceSeen(now), u = U();
       // an action that never played still reports weight 1 — only compare scheduled ones
       const active = [flyAction, fireAction].filter((a) => a && a.isScheduled())
         .sort((a, b) => b.getEffectiveWeight() - a.getEffectiveWeight())[0];
+      const attacking = D.state === 'WINDUP' || D.state === 'BREATH';
       const fireFrame = Math.round(fireClipTime() / fireClipDuration() * clipFrameCount);
-      const spawnIn = state === S.FIRING
-        ? Math.max(0, (CFG.FIRE_SPAWN_T * fireClipDuration() - fireClipTime()) / Math.max(CFG.ANIM_SPEED_RETREAT, 0.01) * 1000).toFixed(0) + 'ms'
-        : '—';
+      const share = (px) => (px / u).toFixed(2);
 
       dbgLive.innerHTML = `
-        <div class="dbg-row"><span>STATE</span><span>${STATE_NAME[state]}</span></div>
-        <div class="dbg-row"><span>POSE</span><span>${poseDetected ? `DETECTED (${(headConfidence * 100).toFixed(0)}%)` : 'לא נמצא'}</span></div>
-        <div class="dbg-row"><span>HEAD (x,y)</span><span>${headX.toFixed(0)}, ${headY.toFixed(0)}</span></div>
-        <div class="dbg-row"><span>HEAD_SIZE</span><span>${headSize.toFixed(0)}px (raw ${headSizeRaw.toFixed(0)})</span></div>
-        <div class="dbg-row"><span>SIDE</span><span>${side > 0 ? 'right of head' : 'left of head'}</span></div>
-        <div class="dbg-row"><span>ANCHOR (x,y)</span><span>${anchorX.toFixed(0)}, ${anchorY.toFixed(0)}</span></div>
-        <div class="dbg-row"><span>DRAGON (x,y)</span><span>${dX.toFixed(0)}, ${dY.toFixed(0)}</span></div>
-        <div class="dbg-row"><span>DIST (to anchor)</span><span>${dist.toFixed(0)}px</span></div>
-        <div class="dbg-row"><span>DRAGON WIDTH</span><span>${dragonGroup.scale.x.toFixed(0)}px${headSize > 0 ? ` (${(dragonGroup.scale.x / headSize).toFixed(2)}× head)` : ''}</span></div>
-        <div class="dbg-row"><span>YAW / ROLL / PITCH</span><span>${THREE.MathUtils.radToDeg(dragonGroup.rotation.y).toFixed(0)}° / ${THREE.MathUtils.radToDeg(dragonGroup.rotation.z).toFixed(0)}° / ${THREE.MathUtils.radToDeg(dragonGroup.rotation.x).toFixed(0)}°</span></div>
+        <div class="dbg-row"><span>STATE</span><span>${D.state === 'WANDER' && D.cross > 0.5 ? 'WANDER — חוצה מעל האדם' : STATE_LABEL[D.state]}</span></div>
+        <div class="dbg-row"><span>FACE</span><span>${face ? (poseDetected ? `found (${(headConfidence * 100).toFixed(0)}%)` : 'grace…') : 'none — circling'}</span></div>
+        <div class="dbg-row"><span>BODY POINTS</span><span>${bodyPointCount} visible</span></div>
+        <div class="dbg-row"><span>HEAD (x,y) r</span><span>${head.x.toFixed(0)}, ${head.y.toFixed(0)} r${head.r.toFixed(0)}</span></div>
+        <div class="dbg-row"><span>DRAGON (x,y)</span><span>${D.x.toFixed(0)}, ${D.y.toFixed(0)}</span></div>
+        <div class="dbg-row"><span>SPEED</span><span>${share(Math.hypot(D.vx, D.vy))} scr/s</span></div>
+        <div class="dbg-row"><span>GAP TO PERSON</span><span>${face ? share(gapAt(D.x, D.y)) + ' scr' : '—'}</span></div>
+        <div class="dbg-row"><span>STOPS / ORBIT</span><span>${D.stops}/${CFG.ATTACK_EVERY} · ${D.orbit > 0 ? '↺' : '↻'}</span></div>
+        <div class="dbg-row"><span>YAW / PITCH / BANK</span><span>${D.yaw.toFixed(0)}° / ${D.pitch.toFixed(0)}° / ${D.roll.toFixed(0)}°</span></div>
+        <div class="dbg-row"><span>SCREEN BOX</span><span>${(ext.l + ext.r).toFixed(0)}×${(ext.b + ext.t).toFixed(0)}px</span></div>
         <div class="dbg-row"><span>ANIM (clip)</span><span>${active ? `${active.getClip().name} @ ${active.timeScale.toFixed(2)}×` : '—'}</span></div>
-        <div class="dbg-row"><span>FIREBREATH</span><span>${state === S.FIRING || state === S.RETREATING ? `frame ${fireFrame} / ${clipFrameCount}` : '—'}</span></div>
-        <div class="dbg-row"><span>FIRE SPAWN IN</span><span>${spawnIn}</span></div>
+        <div class="dbg-row"><span>FIREBREATH</span><span>${attacking ? `frame ${fireFrame} / ${clipFrameCount}` : '—'}</span></div>
         <div class="dbg-row"><span>FIREBALLS</span><span>${fireballs.length}</span></div>
-        <div class="dbg-row"><span>CANVAS</span><span>${W}×${H}</span></div>
+        <div class="dbg-row"><span>CANVAS / U</span><span>${W}×${H} / ${u}px</span></div>
         <div class="dbg-row"><span>CAMERA</span><span>${video.videoWidth ? video.videoWidth + '×' + video.videoHeight : '—'}</span></div>
         <div class="dbg-row"><span>FPS</span><span>${fps.toFixed(0)}</span></div>
       `;
     }
 
+    nextSpot(false);
     animate();
 
     // ─────────────────────────────────────────────────────────────
@@ -1079,14 +1237,13 @@
       minTrackingConfidence: 0.5
     });
 
-    // landmarks 0-10 = nose, eyes (inner/center/outer ×2), ears, mouth corners
+    // landmarks 0-10 = nose, eyes, ears, mouth corners; 11-32 = shoulders, arms, hips, legs
     const HEAD_LANDMARKS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     const L_EYE = 2, R_EYE = 5, MOUTH_L = 9, MOUTH_R = 10;
+    const FEET = [27, 28, 29, 30, 31, 32]; // ankles, heels, toes
 
     // Landmarks are normalized to the camera frame, but the video is shown with
-    // object-fit: cover — scaled to fill W×H and cropped. Map through that same
-    // scale, or the head marker drifts off the real face whenever the screen's
-    // aspect ratio differs from the camera's (e.g. any phone held upright).
+    // object-fit: cover — scaled to fill W×H and cropped. Map through that same scale.
     function coverScale() {
       const vw = video.videoWidth, vh = video.videoHeight;
       if (!vw || !vh) return { sx: W, sy: H };
@@ -1094,7 +1251,7 @@
       return { sx: vw * s, sy: vh * s };
     }
 
-    pose.onResults((results) => {
+    function handleResults(results) {
       const lm = results.poseLandmarks;
       if (!lm) {
         poseDetected = false;
@@ -1108,8 +1265,9 @@
       const { sx, sy } = coverScale();
       const toX = (nx) => (FRONT_CAMERA ? 0.5 - nx : nx - 0.5) * sx; // front camera: the video is CSS-flipped
       const toY = (ny) => (0.5 - ny) * sy;
+      const visible = (i) => (lm[i].visibility ?? 0) >= VIS_MIN;
 
-      // bbox over all head landmarks → head position (and the HEAD BBOX gizmo)
+      // head: centre of the face landmarks, radius from eye-line→mouth
       let minX = 1, maxX = 0, minY = 1, maxY = 0, visSum = 0;
       for (const i of HEAD_LANDMARKS) {
         const p = lm[i];
@@ -1119,20 +1277,41 @@
         if (p.y > maxY) maxY = p.y;
         visSum += p.visibility ?? 0;
       }
-      headX = toX((minX + maxX) / 2);
-      headY = toY((minY + maxY) / 2);
-      headW = (maxX - minX) * sx;
-      headH = (maxY - minY) * sy;
       headConfidence = visSum / HEAD_LANDMARKS.length;
+      const hx = toX((minX + maxX) / 2), hy = toY((minY + maxY) / 2);
+      const em = Math.hypot(
+        toX((lm[MOUTH_L].x + lm[MOUTH_R].x) / 2) - toX((lm[L_EYE].x + lm[R_EYE].x) / 2),
+        toY((lm[MOUTH_L].y + lm[MOUTH_R].y) / 2) - toY((lm[L_EYE].y + lm[R_EYE].y) / 2));
+      const hr = em * HEAD_R_PER_EYE_MOUTH;
 
-      // HEAD_SIZE from the eye-line→mouth distance, smoothed
-      eyeSX   = toX((lm[L_EYE].x + lm[R_EYE].x) / 2);
-      eyeSY   = toY((lm[L_EYE].y + lm[R_EYE].y) / 2);
-      mouthSX = toX((lm[MOUTH_L].x + lm[MOUTH_R].x) / 2);
-      mouthSY = toY((lm[MOUTH_L].y + lm[MOUTH_R].y) / 2);
-      headSizeRaw = Math.hypot(mouthSX - eyeSX, mouthSY - eyeSY) * HEAD_SIZE_PER_EYE_MOUTH;
-      headSize = headSize ? headSize + (headSizeRaw - headSize) * CFG.HEAD_SIZE_SMOOTH : headSizeRaw;
-    });
+      // body: box around the visible body landmarks, padded (they're joints — the body is wider)
+      let l = Infinity, r = -Infinity, b = Infinity, t = -Infinity;
+      bodyPointCount = 0;
+      for (let i = 11; i <= 32; i++) {
+        if (!visible(i)) continue;
+        const x = toX(lm[i].x), y = toY(lm[i].y);
+        l = Math.min(l, x); r = Math.max(r, x); b = Math.min(b, y); t = Math.max(t, y);
+        bodyPointCount++;
+      }
+      const pad = CFG.BODY_PAD * U();
+      let box;
+      if (bodyPointCount >= 2) {
+        box = { l: l - pad, r: r + pad, b: b - pad, t: t + pad };
+        // no feet in frame: the body carries on below the bottom of the screen
+        if (!FEET.some(visible)) box.b = Math.min(box.b, -H / 2 - 50);
+      } else {
+        // only the head is visible: assume shoulders below it, down past the frame
+        box = { l: hx - 2.3 * hr, r: hx + 2.3 * hr, b: -H / 2 - 50, t: hy - 1.15 * hr };
+      }
+
+      const k = head.ok ? CFG.TRACK_SMOOTH : 1;
+      head.x += (hx - head.x) * k;
+      head.y += (hy - head.y) * k;
+      head.r += (hr - head.r) * k;
+      head.ok = true;
+      for (const key of ['l', 'r', 'b', 't']) body[key] += (box[key] - body[key]) * k;
+    }
+    pose.onResults(handleResults);
 
     // ─────────────────────────────────────────────────────────────
     // Camera stream
