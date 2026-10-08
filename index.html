@@ -16,7 +16,7 @@
       top: 0; left: 0;
       width: 100vw; height: 100vh;
       object-fit: cover;
-      transform: scaleX(-1); /* mirror for selfie */
+      /* mirrored for the front (selfie) camera from JS — see FRONT_CAMERA */
       z-index: 0;
     }
 
@@ -39,6 +39,36 @@
       letter-spacing: 0.05em;
     }
     #status[hidden] { display: none; }
+
+    #cam-picker {
+      position: absolute;
+      inset: 0;
+      z-index: 4;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: #000;
+      font-family: Arial, sans-serif;
+      color: #fff;
+      text-align: center;
+      padding: 24px;
+    }
+    #cam-picker[hidden] { display: none; }
+    #cam-picker h1 { font-size: 20px; font-weight: normal; margin-bottom: 6px; }
+    #cam-picker button {
+      width: min(280px, 80vw);
+      padding: 16px 12px;
+      font-size: 17px;
+      color: #fff;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      border-radius: 12px;
+      cursor: pointer;
+    }
+    #cam-picker button:active { background: rgba(255, 255, 255, 0.28); }
+    #cam-picker #cam-error { color: #ff7a7a; font-size: 14px; min-height: 18px; }
 
     #debug-panel {
       position: absolute;
@@ -105,6 +135,14 @@
   <video id="video" autoplay playsinline muted></video>
   <canvas id="canvas"></canvas>
   <div id="status" hidden>טוען...</div>
+
+  <!-- visible from the first paint (the module script below loads from a CDN); startCamera() hides it -->
+  <div id="cam-picker">
+    <h1>איזו מצלמה?</h1>
+    <button id="cam-back">📷 מצלמה אחורית</button>
+    <button id="cam-front">🤳 מצלמה קדמית (סלפי)</button>
+    <div id="cam-error"></div>
+  </div>
 
   <div id="debug-panel" hidden>
     <div class="dbg-title">DEBUG <span class="dbg-hint">(לחצו D לכיבוי)</span></div>
@@ -221,7 +259,13 @@
     const statusEl = document.getElementById('status');
 
     // Debug flag — ?debug in the URL, or press "D" to toggle live.
-    let DEBUG = new URLSearchParams(location.search).has('debug');
+    const params = new URLSearchParams(location.search);
+    let DEBUG = params.has('debug');
+
+    // Chosen on the start screen (#cam-picker); ?cam=front / ?cam=back skips it.
+    // The front camera is shown mirrored like a mirror, the back one isn't —
+    // toX() in onResults() maps the landmarks the same way.
+    let FRONT_CAMERA = false;
 
     // The status line is only visible in debug — it would otherwise end up in
     // the filmed footage. Errors (no camera) always show.
@@ -962,6 +1006,24 @@
       if (e.key === 'd' || e.key === 'D') setDebug(!DEBUG);
     });
 
+    // A tap anywhere on the screen toggles the panel too (no keyboard on a phone) —
+    // except taps on the panel itself, or a drag that began there (a slider
+    // released outside it), or while the camera picker covers the screen.
+    // The panel is pointer-events:none apart from its controls, so a tap on its
+    // plain text lands on the canvas: check the panel's rectangle as well as the target.
+    let pressStartedInPanel = false;
+    const inPanel = (e) => {
+      if (e.target.closest('#debug-panel')) return true;
+      if (dbgPanel.hidden) return false;
+      const r = dbgPanel.getBoundingClientRect();
+      return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    };
+    window.addEventListener('pointerdown', (e) => { pressStartedInPanel = inPanel(e); });
+    window.addEventListener('click', (e) => {
+      if (pressStartedInPanel || inPanel(e) || !camPicker.hidden) return;
+      setDebug(!DEBUG);
+    });
+
     // Rebuilding the panel's HTML every frame is wasteful — ~10Hz is plenty to read.
     let lastPanelUpdate = 0;
 
@@ -1044,7 +1106,7 @@
       setStatus('🐉');
 
       const { sx, sy } = coverScale();
-      const toX = (nx) => (0.5 - nx) * sx; // mirrored — the video is CSS-flipped
+      const toX = (nx) => (FRONT_CAMERA ? 0.5 - nx : nx - 0.5) * sx; // front camera: the video is CSS-flipped
       const toY = (ny) => (0.5 - ny) * sy;
 
       // bbox over all head landmarks → head position (and the HEAD BBOX gizmo)
@@ -1075,24 +1137,46 @@
     // ─────────────────────────────────────────────────────────────
     // Camera stream
     // ─────────────────────────────────────────────────────────────
-    navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
-    })
-    .then((stream) => {
-      video.srcObject = stream;
-      video.onloadedmetadata = () => {
-        const mpCam = new Camera(video, {
-          onFrame: async () => { await pose.send({ image: video }); },
-          width: 1280,
-          height: 720
-        });
-        mpCam.start();
-        setStatus('מחפש גוף...');
-      };
-    })
-    .catch(() => {
-      setStatus('❌ אין גישה למצלמה', true);
-    });
+    const camPicker = document.getElementById('cam-picker');
+    const camError  = document.getElementById('cam-error');
+
+    function startCamera(front) {
+      FRONT_CAMERA = front;
+      const facing = front ? 'user' : 'environment';
+      video.style.transform = front ? 'scaleX(-1)' : 'none';
+      camPicker.hidden = true;
+      camError.textContent = '';
+
+      navigator.mediaDevices.getUserMedia({
+        video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } }
+      })
+      .then((stream) => {
+        video.srcObject = stream;
+        video.onloadedmetadata = () => {
+          const mpCam = new Camera(video, {
+            onFrame: async () => { await pose.send({ image: video }); },
+            // camera_utils opens its own stream (default: front camera) over ours, so it needs this too
+            facingMode: facing,
+            width: 1280,
+            height: 720
+          });
+          mpCam.start();
+          setStatus('מחפש גוף...');
+        };
+      })
+      .catch(() => {
+        // back to the picker so the other camera can be tried
+        camError.textContent = '❌ אין גישה למצלמה — אפשר לנסות שוב או לבחור אחרת';
+        camPicker.hidden = false;
+        setStatus('❌ אין גישה למצלמה', true);
+      });
+    }
+
+    document.getElementById('cam-back').addEventListener('click', () => startCamera(false));
+    document.getElementById('cam-front').addEventListener('click', () => startCamera(true));
+
+    const camParam = params.get('cam');
+    if (camParam === 'front' || camParam === 'back') startCamera(camParam === 'front');
   </script>
 </body>
 </html>
