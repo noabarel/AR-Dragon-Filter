@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dragon Director</title>
+<style>
+  :root {
+    --bg: #101216; --panel: #181b21; --raise: #222731; --line: #2d333d;
+    --fg: #e9ebef; --muted: #8f98a7; --ember: #ff7a2f; --spot: #f1cf4a; --face: #3fd3b0; --track: #5fd068;
+    --font: system-ui, -apple-system, 'Segoe UI', Arial, sans-serif; --mono: ui-monospace, Consolas, monospace;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 var(--font); height: 100vh; display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .chip { font-family: var(--mono); font-size: 12px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); direction: ltr; }
+  .chip.ok { color: var(--track); border-color: var(--track); }
+  .chip.warn { color: var(--ember); border-color: var(--ember); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 0; }
+  #view { position: relative; min-height: 0; background: #0a0b0d; }
+  #view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  aside { border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; padding: 12px 14px 24px; }
+  aside h2 { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 16px 0 8px; font-weight: 600; }
+  aside h2:first-child { margin-top: 0; }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button { font: inherit; font-size: 13px; color: var(--fg); background: var(--raise); border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; cursor: pointer; text-align: center; }
+  button:hover { border-color: var(--muted); }
+  button[aria-pressed="true"] { border-color: var(--ember); color: var(--ember); }
+  button.primary { border-color: var(--ember); background: #3a2418; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--face); outline-offset: 2px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+  .row > button { flex: 1 1 auto; }
+  .hint { color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
+  .slider { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin-bottom: 10px; }
+  .slider label { font-size: 12.5px; }
+  .slider .val { font-family: var(--mono); font-size: 12px; color: var(--spot); direction: ltr; }
+  .slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--ember); direction: ltr; }
+  .legend { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-left: 6px; vertical-align: -2px; }
+  footer { border-top: 1px solid var(--line); padding: 6px 14px 10px; display: grid; gap: 6px; }
+  .transport { display: flex; align-items: center; gap: 8px; direction: ltr; }
+  .transport button { padding: 5px 10px; }
+  #timeline { width: 100%; height: 96px; display: block; cursor: pointer; direction: ltr; }
+  kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; background: var(--raise); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🐉 Dragon Director</h1>
+  <span class="chip" id="c-plate">—</span>
+  <span class="chip" id="c-frame">frame 0</span>
+  <span class="chip" id="c-face">—</span>
+  <span class="chip" id="c-dir">—</span>
+  <span class="chip" id="c-save">טוען…</span>
+</header>
+
+<main>
+  <div id="view"><canvas id="cv"></canvas></div>
+  <aside>
+    <h2>מה הקליק על התמונה עושה</h2>
+    <div class="modes" role="group" aria-label="מצב עריכה">
+      <button data-mode="dragon" aria-pressed="true">🐉 מיקום הדרקון <kbd>1</kbd></button>
+      <button data-mode="face" aria-pressed="false">🙂 תיקון פנים <kbd>2</kbd></button>
+      <button data-mode="aim" aria-pressed="false">🎯 כיוון האש <kbd>3</kbd></button>
+      <button data-mode="wait" aria-pressed="false">📍 נקודת המתנה <kbd>4</kbd></button>
+    </div>
+    <p class="hint" id="mode-hint"></p>
+
+    <h2>בפריים הנוכחי</h2>
+    <div class="row">
+      <button id="b-fire" class="primary">🔥 נשיפה מתחילה כאן <kbd>F</kbd></button>
+    </div>
+    <div class="row">
+      <button id="b-face-left">◀ פונה שמאלה <kbd>Q</kbd></button>
+      <button id="b-face-right">פונה ימינה ▶ <kbd>E</kbd></button>
+      <button id="b-face-auto">כיוון אוטומטי <kbd>R</kbd></button>
+    </div>
+    <p class="hint">הכיוון חל מהפריים הנוכחי ואילך, עד שתשני אותו שוב (◀ / ▶ על המפתח בציר הזמן). "אוטומטי" מחזיר לכלל: לכיוון האש בזמן נשיפה, לכיוון התנועה, אליה, ובלי פנים — אל תוך הפריים.</p>
+    <div class="row">
+      <button id="b-del-dragon">מחק מפתח דרקון</button>
+      <button id="b-del-face">מחק תיקון פנים</button>
+      <button id="b-del-fire">מחק נשיפה</button>
+    </div>
+    <p class="hint" id="sel-hint" style="color: var(--fg)"></p>
+    <p class="hint">הדרקון זז בין המפתחות שלו (◆ בציר הזמן) בקו מעוגל. נשיפה = כל ה-FireBreath, 4 שניות (100 פריימים): קיפאון, ואז האש בפריימים 25–75 שלה.</p>
+
+    <h2>טיוטה אוטומטית</h2>
+    <p class="hint">לפי הבימוי שלך: יורק אש מחוץ לפריים אל תוך הפריים → מתקרב ומחכה ליד נקודת ההמתנה → כשהיא יוצאת עף אליה → בכל פעם שהיא עוצרת לרגע, נושף על איפה שהיא עכשיו → מסיים את הנשיפה ורודף אחריה. מחליפה את מפתחות הדרקון והנשיפות (אפשר לבטל).</p>
+    <div id="draft-sliders"></div>
+    <div class="row">
+      <button id="b-draft" class="primary">צור טיוטה</button>
+      <button id="b-undo">בטל טיוטה אחרונה</button>
+    </div>
+
+    <h2>מקרא</h2>
+    <div class="legend">
+      <div><i style="background:var(--track)"></i>הפנים זוהו אוטומטית בפריים הזה</div>
+      <div><i style="background:var(--face)"></i>תיקון פנים ידני</div>
+      <div><i style="background:var(--spot)"></i>מפתח מיקום של הדרקון</div>
+      <div><i style="background:var(--ember)"></i>נשיפה (החלק הכהה = האש עצמה)</div>
+    </div>
+
+    <h2>קיצורים</h2>
+    <p class="hint"><kbd>רווח</kbd> נגן/עצור · <kbd>←</kbd><kbd>→</kbd> פריים · <kbd>Shift</kbd>+חץ 10 פריימים · <kbd>[</kbd><kbd>]</kbd> מפתח קודם/הבא · <kbd>Delete</kbd> מחק את המפתח המסומן (או את מפתח הדרקון בפריים) · <kbd>Esc</kbd> בטל בחירה · קליק ימני על מפתח בציר הזמן מוחק אותו</p>
+    <p class="hint" id="file-hint"></p>
+  </aside>
+</main>
+
+<footer>
+  <div class="transport">
+    <button id="b-start">⏮</button>
+    <button id="b-prev">◀</button>
+    <button id="b-play">▶ נגן</button>
+    <button id="b-next">▶</button>
+    <button id="b-speed">1×</button>
+    <span class="chip" id="c-time">0.00s</span>
+  </div>
+  <canvas id="timeline"></canvas>
+</footer>
+
+<script>
+(() => {
+  const PARAMS = new URLSearchParams(location.search);
+  const PLATE = PARAMS.get('plate') || 'IMG_6732_25p';
+  // ?as=<name> saves under another name (tests, alternative takes) without touching the plate's direction
+  const SAVE_AS = PARAMS.get('as') || PLATE;
+  const CLIP_FPS = 24;                 // FireBreath is authored at 24 fps
+  const FIRE_LEN = 96, FIRE_BREATH = [24, 72], FIRE_WINDUP_END = 26; // clip frames
+  // Blender-ball reach, as a share of the dragon's width (dragon_anim.py build_fire with the v4 multipliers):
+  // ~0.0855 units/frame × 16 frames × 0.85 life × 1.05 speed over a flying width of ~2.18 units.
+  const FIRE_REACH = 0.56;
+
+  // ── state ────────────────────────────────────────────────────
+  let T = null;              // tracking file
+  let FPS = 25, N = 1, W = 1080, H = 1920;
+  let frame = 0, playing = false, speed = 1, mode = 'dragon';
+  const frames = [];         // proxy Image per frame
+  let D = null;              // the direction (saved)
+  let undoStack = null;
+
+  const DRAFT = [
+    { k: 'dragonSize', label: 'גודל הדרקון (× רוחב המסך)', min: 0.2, max: 1.2, step: 0.01, def: 0.6 },
+    { k: 'chase', label: 'מהירות רדיפה', min: 0.01, max: 0.2, step: 0.005, def: 0.06 },
+    { k: 'offsetX', label: 'מרחק צדדי מהפנים בזמן רדיפה (× רוחב)', min: 0, max: 0.8, step: 0.01, def: 0.32 },
+    { k: 'offsetY', label: 'גובה מעל הפנים בזמן רדיפה (× גובה)', min: -0.3, max: 0.3, step: 0.01, def: 0.08 },
+    { k: 'stopSpeed', label: 'כמה לאט נחשב "עוצרת" (× רוחב לשנייה)', min: 0.02, max: 0.6, step: 0.01, def: 0.18 },
+    { k: 'minStop', label: 'כמה זמן היא צריכה לעצור (שניות)', min: 0.08, max: 1.5, step: 0.04, def: 0.32 },
+    { k: 'cooldown', label: 'מנוחה בין נשיפות (שניות)', min: 0, max: 3, step: 0.1, def: 0.4 },
+    { k: 'introFire', label: 'נשיפת פתיחה מחוץ לפריים (שנייה; 0 = בלי)', min: 0, max: 5, step: 0.1, def: 0.4 },
+    { k: 'introSide', label: 'מאיזה צד נשיפת הפתיחה (1- = משמאל, 1 = מימין)', min: -1, max: 1, step: 2, def: -1 },
+  ];
+
+  const defaults = () => ({
+    version: 1, plate: PLATE, fps: FPS, frames: N, width: W, height: H,
+    settings: Object.fromEntries(DRAFT.map((s) => [s.k, s.def])),
+    waitSpot: { x: 0.3 * W, y: 0.42 * H },
+    dragon: [],   // [{f, x, y}] plate px; may be outside the frame
+    fires: [],    // [{f, aim:{x,y}}] FireBreath start frame + where it aims
+    face: [],     // [{f, x, y}] manual face corrections
+  });
+
+  // ── helpers ──────────────────────────────────────────────────
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const byF = (a, b) => a.f - b.f;
+  const clipToPlate = (c) => (c / CLIP_FPS) * FPS;      // clip frames → plate frames
+  const fireLenP = () => clipToPlate(FIRE_LEN);
+  const dragonW = () => D.settings.dragonSize * W;
+  const keyAt = (list, f) => list.find((k) => k.f === f);
+  const fireAt = (f) => D.fires.find((e) => f >= e.f && f < e.f + fireLenP());
+
+  // Catmull-Rom through the dragon keys (holds before the first / after the last)
+  function dragonAt(f) {
+    const k = D.dragon;
+    if (!k.length) return null;
+    if (f <= k[0].f) return { x: k[0].x, y: k[0].y };
+    if (f >= k[k.length - 1].f) return { x: k[k.length - 1].x, y: k[k.length - 1].y };
+    let i = 0;
+    while (k[i + 1].f < f) i++;
+    const p0 = k[Math.max(i - 1, 0)], p1 = k[i], p2 = k[i + 1], p3 = k[Math.min(i + 2, k.length - 1)];
+    const t = (f - p1.f) / (p2.f - p1.f), t2 = t * t, t3 = t2 * t;
+    const cr = (a, b, c, d) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+    return { x: cr(p0.x, p1.x, p2.x, p3.x), y: cr(p0.y, p1.y, p2.y, p3.y) };
+  }
+
+  // The face per frame: manual corrections win (and silence tracking within 6 frames of them);
+  // short gaps (≤ 1 s) are bridged; longer ones stay unknown.
+  let faceCache = null;
+  function buildFace() {
+    const known = new Array(N).fill(null);
+    const manual = [...D.face].sort(byF);
+    const near = new Array(N).fill(false);
+    for (const m of manual) for (let f = Math.max(0, m.f - 6); f <= Math.min(N - 1, m.f + 6); f++) near[f] = true;
+    for (const e of T.track) if (e.ok && e.face >= 0.5 && !near[e.f]) known[e.f] = { x: e.hx, y: e.hy, r: e.hr, src: 'track' };
+    for (const m of manual) known[m.f] = { x: m.x, y: m.y, r: lastR(m.f), src: 'manual' };
+    const out = known.slice();
+    let prev = -1;
+    for (let f = 0; f < N; f++) {
+      if (!known[f]) continue;
+      if (prev >= 0 && f - prev > 1 && f - prev <= FPS) {
+        for (let g = prev + 1; g < f; g++) {
+          const t = (g - prev) / (f - prev), a = known[prev], b = known[f];
+          out[g] = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, r: a.r + (b.r - a.r) * t, src: 'bridge' };
+        }
+      }
+      prev = f;
+    }
+    faceCache = out;
+  }
+  function lastR(f) { // a head size for manual points: the nearest tracked one
+    let best = 0.035 * H, bd = 1e9;
+    for (const e of T.track) if (e.ok && Math.abs(e.f - f) < bd) { bd = Math.abs(e.f - f); best = e.hr; }
+    return best;
+  }
+  const faceAt = (f) => (faceCache ? faceCache[clamp(f, 0, N - 1)] : null);
+
+  // Facing (-1 = snout to the left of the screen, +1 = right).
+  // Set by hand on a dragon key (k.face = -1 / 1), it holds from that key until a key with
+  // another setting (k.face = 'auto' hands back to the automatic rule). Automatic: toward
+  // the aim while breathing, else along the motion, else toward her face, else into the frame.
+  function manualFacing(f) {
+    let v;
+    for (const k of D.dragon) { if (k.f > f) break; if (k.face !== undefined) v = k.face; }
+    return v === -1 || v === 1 ? v : null;
+  }
+  function autoFacing(f) {
+    const p = dragonAt(f);
+    if (!p) return 1;
+    const ev = fireAt(f);
+    if (ev) return Math.sign(ev.aim.x - p.x) || 1;
+    const a = dragonAt(f - 2), b = dragonAt(f + 2);
+    if (a && b && Math.abs(b.x - a.x) > 1.5) return Math.sign(b.x - a.x);
+    const fc = faceAt(f);
+    if (fc) return Math.sign(fc.x - p.x) || 1;
+    return Math.sign(W / 2 - p.x) || 1; // no face yet: look into the frame
+  }
+  const facingAt = (f) => manualFacing(f) ?? autoFacing(f);
+  const mouthAt = (f) => { const p = dragonAt(f); return p && { x: p.x + facingAt(f) * 0.5 * dragonW(), y: p.y - 0.06 * dragonW() }; };
+
+  // ── draft (her beats) ────────────────────────────────────────
+  function makeDraft() {
+    const s = D.settings, dw = s.dragonSize * W;
+    const reach = FIRE_REACH * dw;
+    const dragon = [], fires = [];
+    const sec = (v) => Math.round(v * FPS);
+    // girl speed per frame (px / frame), smoothed over 5 frames
+    const spd = new Array(N).fill(null);
+    for (let f = 2; f < N - 2; f++) {
+      const a = faceAt(f - 2), b = faceAt(f + 2);
+      if (a && b) spd[f] = Math.hypot(b.x - a.x, b.y - a.y) / 4;
+    }
+    let appear = -1;
+    for (let f = 0, run = 0; f < N; f++) { run = faceAt(f) ? run + 1 : 0; if (run >= 5) { appear = f - 4; break; } }
+
+    // 1. opening breath from outside the frame (only the fire shows)
+    const fromRight = s.introSide > 0;
+    const intro = { x: fromRight ? W + 0.5 * dw + 0.04 * W : -0.5 * dw - 0.04 * W, y: 0.3 * H };
+    let pos = { ...intro }, t0 = 0;
+    dragon.push({ f: 0, ...intro });
+    if (s.introFire > 0) {
+      const fi = sec(s.introFire);
+      fires.push({ f: fi, aim: { x: (fromRight ? 0.65 : 0.35) * W, y: 0.36 * H } });
+      t0 = fi + Math.ceil(fireLenP());
+      dragon.push({ f: t0, ...intro });
+    }
+    // 2. fly in and wait by the wall
+    const wait = D.waitSpot;
+    let state = 'approach', still = 0, attackEnd = -1, cooldownEnd = -1, lastKey = t0;
+    for (let f = t0 + 1; f < N; f++) {
+      const fc = faceAt(f);
+      if (state === 'approach' || state === 'wait') {
+        pos.x += (wait.x - pos.x) * 0.05; pos.y += (wait.y - pos.y) * 0.05;
+        if (Math.hypot(wait.x - pos.x, wait.y - pos.y) < 4) state = 'wait';
+        if (appear >= 0 && f >= appear) state = 'chase';
+      } else if (state === 'chase') {
+        // 4. each time she stops for a moment: breathe at where she is now
+        still = fc && spd[f] !== null && spd[f] < s.stopSpeed * W / FPS ? still + 1 : 0;
+        if (fc && still >= sec(s.minStop) && f >= cooldownEnd) {
+          fires.push({ f, aim: { x: fc.x, y: fc.y } });
+          dragon.push({ f, x: pos.x, y: pos.y });
+          state = 'attack'; attackEnd = f + Math.ceil(fireLenP()); still = 0;
+          continue;
+        }
+        if (fc) { // 3. chase her, a little to the side and above
+          const side = Math.sign(pos.x - fc.x) || 1;
+          const tx = fc.x + side * s.offsetX * W, ty = fc.y - s.offsetY * H;
+          pos.x += (tx - pos.x) * s.chase; pos.y += (ty - pos.y) * s.chase;
+        }
+      } else if (state === 'attack') {
+        // close in so the fire (it reaches ~0.56 dragon widths) gets to where she was
+        const ev = fires[fires.length - 1], side = Math.sign(pos.x - ev.aim.x) || 1;
+        const tx = ev.aim.x + side * (0.5 * dw + 0.7 * reach), ty = ev.aim.y + 0.06 * dw;
+        const k = f - ev.f < clipToPlate(FIRE_WINDUP_END) ? 0.12 : 0.02;
+        pos.x += (tx - pos.x) * k; pos.y += (ty - pos.y) * k;
+        if (f >= attackEnd) { state = 'chase'; cooldownEnd = f + sec(s.cooldown); dragon.push({ f, x: pos.x, y: pos.y }); lastKey = f; continue; }
+      }
+      if (f - lastKey >= 5) { dragon.push({ f, x: pos.x, y: pos.y }); lastKey = f; }
+    }
+    dragon.push({ f: N - 1, x: pos.x, y: pos.y });
+    // dedupe frames (keep the last)
+    const m = new Map();
+    for (const k of dragon) m.set(k.f, { f: k.f, x: Math.round(k.x), y: Math.round(k.y) });
+    return { dragon: [...m.values()].sort(byF), fires: fires.map((e) => ({ f: e.f, aim: { x: Math.round(e.aim.x), y: Math.round(e.aim.y) } })) };
+  }
+
+  // ── view ─────────────────────────────────────────────────────
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const tl = document.getElementById('timeline'), tctx = tl.getContext('2d');
+  let vs = 1, vx = 0, vy = 0, dpr = 1; // plate px → css px
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    const r = cv.getBoundingClientRect();
+    cv.width = r.width * dpr; cv.height = r.height * dpr;
+    // the plate plus room around it for an off-screen dragon
+    const padX = 0.45 * W, padY = 0.12 * H;
+    vs = Math.min(r.width / (W + 2 * padX), r.height / (H + 2 * padY));
+    vx = (r.width - W * vs) / 2; vy = (r.height - H * vs) / 2;
+    const tr = tl.getBoundingClientRect();
+    tl.width = tr.width * dpr; tl.height = tr.height * dpr;
+    draw();
+  }
+  const toView = (p) => ({ x: vx + p.x * vs, y: vy + p.y * vs });
+  const toPlate = (e) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left - vx) / vs, y: (e.clientY - r.top - vy) / vs }; };
+
+  function draw() {
+    if (!T) return;
+    const r = cv.getBoundingClientRect();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, r.width, r.height);
+    ctx.fillStyle = '#0a0b0d'; ctx.fillRect(0, 0, r.width, r.height);
+    const img = frames[frame];
+    if (img && img.complete && img.naturalWidth) ctx.drawImage(img, vx, vy, W * vs, H * vs);
+    else { ctx.fillStyle = '#1a1d23'; ctx.fillRect(vx, vy, W * vs, H * vs); }
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1; ctx.strokeRect(vx, vy, W * vs, H * vs);
+    ctx.fillStyle = 'rgba(143,152,167,0.9)'; ctx.font = '12px system-ui'; ctx.textAlign = 'left';
+    ctx.fillText('מחוץ לפריים', 8, 18);
+
+    // wait spot
+    const ws = toView(D.waitSpot);
+    ctx.strokeStyle = 'rgba(241,207,74,0.6)'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.arc(ws.x, ws.y, 10, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(241,207,74,0.8)'; ctx.fillText('📍 המתנה', ws.x + 12, ws.y + 4);
+
+    // face
+    const fc = faceAt(frame);
+    if (fc) {
+      const p = toView(fc);
+      ctx.strokeStyle = fc.src === 'track' ? '#5fd068' : fc.src === 'manual' ? '#3fd3b0' : 'rgba(95,208,104,0.5)';
+      ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(fc.r * vs, 6), 0, 7); ctx.stroke();
+    }
+    const tr = T.track[frame];
+    if (tr && tr.ok && tr.box) {
+      const a = toView({ x: tr.box[0], y: tr.box[1] }), b = toView({ x: tr.box[2], y: tr.box[3] });
+      ctx.strokeStyle = 'rgba(255,102,170,0.35)'; ctx.lineWidth = 1; ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    }
+
+    // fire preview: Blender balls from the mouth toward the aim
+    const ev = fireAt(frame);
+    if (ev) {
+      const aim = toView(ev.aim);
+      ctx.strokeStyle = 'rgba(255,122,47,0.8)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(aim.x - 9, aim.y); ctx.lineTo(aim.x + 9, aim.y); ctx.moveTo(aim.x, aim.y - 9); ctx.lineTo(aim.x, aim.y + 9); ctx.stroke();
+      drawFire(ev);
+    }
+
+    // dragon
+    const dp = dragonAt(frame);
+    if (dp) drawDragon(dp, facingAt(frame), !!keyAt(D.dragon, frame));
+  }
+
+  function drawFire(ev) {
+    const rel = frame - ev.f, life = clipToPlate(16 * 0.85), b0 = clipToPlate(FIRE_BREATH[0]), b1 = clipToPlate(FIRE_BREATH[1]);
+    const dw = dragonW(), reach = FIRE_REACH * dw;
+    for (let b = Math.ceil(b0); b < b1; b += 0.5) {
+      const age = (rel - b) / life;
+      if (age < 0 || age > 1) continue;
+      const m = mouthAt(ev.f + Math.floor(b));
+      if (!m) continue;
+      const dx = ev.aim.x - m.x, dy = ev.aim.y - m.y, L = Math.hypot(dx, dy) || 1;
+      const j = Math.sin(b * 12.9898) * 0.16, jy = Math.cos(b * 78.233) * 0.16;
+      const ux = dx / L + j, uy = dy / L + jy, ul = Math.hypot(ux, uy);
+      // build_fire, in dragon widths (1 Blender unit ≈ dragon width / 2.18): travels ~0.56 dw over its
+      // life, rises 0.0015·t^1.6 units (~0.045 dw at the end), radius 0.65·(0.03 + 0.2·age^0.7) units
+      const UNIT = dw / 2.18, d = reach * age;
+      const p = toView({ x: m.x + ux / ul * d, y: m.y + uy / ul * d - 0.045 * dw * age ** 1.6 });
+      const shrink = 1 - Math.min(1, Math.max(0, (age - 0.8) / 0.2));
+      const rad = Math.max(1.5, 0.65 * (0.03 + 0.2 * age ** 0.7) * UNIT * shrink * vs);
+      ctx.fillStyle = age < 0.25 ? '#fffbe6' : age < 0.55 ? '#ffe45c' : '#ff9a2e';
+      ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, 7); ctx.fill();
+    }
+  }
+
+  function drawDragon(p, face, isKey) {
+    const c = toView(p), w = dragonW() * vs, h = w * 0.36;
+    ctx.save();
+    ctx.translate(c.x, c.y); ctx.scale(face, 1);
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = '#c8402f';
+    ctx.beginPath(); ctx.ellipse(-w * 0.05, 0, w * 0.32, h * 0.28, 0, 0, 7); ctx.fill();               // body
+    ctx.beginPath(); ctx.moveTo(-w * 0.1, -h * 0.1); ctx.lineTo(-w * 0.35, -h * 1.1); ctx.lineTo(w * 0.15, -h * 0.15); ctx.fill(); // wing
+    ctx.beginPath(); ctx.moveTo(-w * 0.32, 0); ctx.lineTo(-w * 0.5, h * 0.3); ctx.lineTo(-w * 0.3, h * 0.12); ctx.fill();       // tail
+    ctx.beginPath(); ctx.ellipse(w * 0.38, -h * 0.12, w * 0.12, h * 0.16, 0, 0, 7); ctx.fill();            // head
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = isKey ? '#f1cf4a' : 'rgba(255,255,255,0.6)'; ctx.lineWidth = isKey ? 2.5 : 1;
+    ctx.strokeRect(-w / 2, -h / 2 - h * 0.6, w, h * 1.4);
+    ctx.restore();
+    ctx.fillStyle = isKey ? '#f1cf4a' : '#fff';
+    ctx.beginPath(); ctx.arc(c.x, c.y, isKey ? 5 : 3, 0, 7); ctx.fill();
+  }
+
+  // ── timeline ─────────────────────────────────────────────────
+  const TL_ROWS = { track: 26, face: 42, dragon: 60, fire: 78 }; // y of each row (css px)
+  function drawTimeline() {
+    if (!T) return;
+    const r = tl.getBoundingClientRect(), w = r.width, hh = r.height;
+    tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    tctx.clearRect(0, 0, w, hh);
+    tctx.fillStyle = '#14171c'; tctx.fillRect(0, 0, w, hh);
+    const x = (f) => 8 + (f / Math.max(N - 1, 1)) * (w - 16);
+    // seconds grid
+    tctx.fillStyle = '#5b6270'; tctx.font = '10px ui-monospace'; tctx.textAlign = 'center';
+    for (let s = 0; s * FPS < N; s++) { tctx.fillRect(x(s * FPS), 0, 1, s % 5 ? 4 : 8); if (s % 5 === 0) tctx.fillText(s + 's', x(s * FPS), 18); }
+    const rows = TL_ROWS;
+    const label = (t, y) => { tctx.fillStyle = '#8f98a7'; tctx.textAlign = 'left'; tctx.fillText(t, 10, y + 4); };
+    for (let f = 0; f < N; f++) {
+      const fc = faceCache[f];
+      if (fc) { tctx.fillStyle = fc.src === 'track' ? '#5fd068' : fc.src === 'manual' ? '#3fd3b0' : 'rgba(95,208,104,0.35)'; tctx.fillRect(x(f), rows.track - 4, Math.max(1, x(1) - x(0)), 8); }
+    }
+    for (const k of D.face) { tctx.fillStyle = '#3fd3b0'; tctx.fillRect(x(k.f) - 1, rows.face - 6, 3, 12); }
+    for (const e of D.fires) {
+      tctx.fillStyle = 'rgba(255,122,47,0.45)'; tctx.fillRect(x(e.f), rows.fire - 6, x(e.f + fireLenP()) - x(e.f), 12);
+      tctx.fillStyle = '#ff7a2f'; tctx.fillRect(x(e.f + clipToPlate(FIRE_BREATH[0])), rows.fire - 6, x(clipToPlate(FIRE_BREATH[1] - FIRE_BREATH[0])) - x(0), 12);
+    }
+    // facing set by hand: a band under the dragon row (◀ left / ▶ right), from each such key on
+    for (let f = 0; f < N; f++) {
+      const v = manualFacing(f);
+      if (v !== null) { tctx.fillStyle = v < 0 ? 'rgba(127,208,255,0.55)' : 'rgba(255,170,90,0.55)'; tctx.fillRect(x(f), rows.dragon + 8, Math.max(1, x(1) - x(0)), 3); }
+    }
+    tctx.fillStyle = '#f1cf4a';
+    for (const k of D.dragon) { const cx = x(k.f); tctx.beginPath(); tctx.moveTo(cx, rows.dragon - 6); tctx.lineTo(cx + 5, rows.dragon); tctx.lineTo(cx, rows.dragon + 6); tctx.lineTo(cx - 5, rows.dragon); tctx.fill(); }
+    tctx.font = 'bold 11px system-ui'; tctx.textAlign = 'center';
+    for (const k of D.dragon) {
+      if (k.face === undefined) continue;
+      tctx.fillStyle = '#ffffff';
+      tctx.fillText(k.face === -1 ? '◀' : k.face === 1 ? '▶' : 'A', x(k.f), rows.dragon - 9);
+    }
+    label('face', rows.track); label('fix', rows.face); label('dragon', rows.dragon); label('fire', rows.fire);
+    // the selected key
+    if (selected && LISTS[selected.type]().includes(selected.item)) {
+      const s = selected, y = rows[s.type];
+      tctx.strokeStyle = '#ffffff'; tctx.lineWidth = 2;
+      if (s.type === 'fire') tctx.strokeRect(x(s.item.f) - 1, y - 8, x(s.item.f + fireLenP()) - x(s.item.f) + 2, 16);
+      else { tctx.beginPath(); tctx.arc(x(s.item.f), y, 9, 0, 7); tctx.stroke(); }
+    }
+    // playhead
+    tctx.fillStyle = '#fff'; tctx.fillRect(x(frame) - 1, 0, 2, hh);
+  }
+
+  // ── chrome ───────────────────────────────────────────────────
+  const $ = (id) => document.getElementById(id);
+  function chrome() {
+    $('c-frame').textContent = `frame ${frame} / ${N - 1}`;
+    $('c-time').textContent = `${(frame / FPS).toFixed(2)}s`;
+    const fc = faceAt(frame);
+    $('c-face').textContent = fc ? (fc.src === 'track' ? 'פנים: זוהו' : fc.src === 'manual' ? 'פנים: תיקון ידני' : 'פנים: משוערות') : 'פנים: לא ידוע';
+    $('c-face').className = 'chip ' + (fc ? 'ok' : 'warn');
+    const mf = manualFacing(frame), fa = facingAt(frame);
+    $('c-dir').textContent = `הדרקון פונה ${fa < 0 ? '◀ שמאלה' : 'ימינה ▶'} (${mf !== null ? 'ידני' : 'אוטומטי'})`;
+    $('b-play').textContent = playing ? '⏸ עצור' : '▶ נגן';
+  }
+  const HINTS = {
+    dragon: 'קליק שם את הדרקון בפריים הזה (יוצר מפתח). גרירה של הדרקון מזיזה אותו. מותר גם מחוץ לפריים.',
+    face: 'קליק מתקן איפה הפנים שלה בפריים הזה — כשהזיהוי פספס או טעה. בין תיקונים קרובים הקו מתמלא לבד.',
+    aim: 'בזמן נשיפה: קליק קובע לאן האש מכוונת (ברירת מחדל: איפה שהיא הייתה כשהנשיפה התחילה).',
+    wait: 'קליק קובע איפה הדרקון מחכה לה ליד הקיר (בשביל הטיוטה האוטומטית).',
+  };
+  function setMode(m) {
+    mode = m;
+    document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+    $('mode-hint').textContent = HINTS[m];
+  }
+  function refresh() { buildFace(); draw(); drawTimeline(); chrome(); }
+  function go(f) { frame = clamp(Math.round(f), 0, N - 1); draw(); drawTimeline(); chrome(); preloadAround(frame); }
+
+  // ── saving ───────────────────────────────────────────────────
+  let saveTimer = null;
+  function changed() {
+    D.dragon.sort(byF); D.fires.sort(byF); D.face.sort(byF);
+    if (selected && !LISTS[selected.type]().includes(selected.item)) { selected = null; selectHint(); }
+    refresh();
+    $('c-save').textContent = 'לא נשמר עדיין…'; $('c-save').className = 'chip warn';
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, 600);
+  }
+  async function save() {
+    try {
+      const res = await fetch(`/api/direction?plate=${SAVE_AS}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(D) });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error || res.status);
+      $('c-save').textContent = 'נשמר ✓'; $('c-save').className = 'chip ok';
+      $('file-hint').textContent = 'נשמר ב: Post Production Route/' + j.saved.replaceAll('\\', '/');
+    } catch (err) {
+      $('c-save').textContent = 'שמירה נכשלה — השרת רץ?'; $('c-save').className = 'chip warn';
+    }
+  }
+
+  // ── interaction ──────────────────────────────────────────────
+  let drag = null;
+  cv.addEventListener('pointerdown', (e) => {
+    const p = toPlate(e);
+    if (mode === 'dragon') {
+      let k = keyAt(D.dragon, frame);
+      if (!k) { k = { f: frame, x: p.x, y: p.y }; D.dragon.push(k); }
+      else { k.x = p.x; k.y = p.y; }
+      drag = k; cv.setPointerCapture(e.pointerId); changed();
+    } else if (mode === 'face') {
+      const k = keyAt(D.face, frame);
+      if (k) { k.x = p.x; k.y = p.y; } else D.face.push({ f: frame, x: p.x, y: p.y });
+      changed();
+    } else if (mode === 'aim') {
+      const ev = fireAt(frame);
+      if (ev) { ev.aim = { x: p.x, y: p.y }; changed(); } else $('mode-hint').textContent = 'אין נשיפה בפריים הזה — קודם "נשיפה מתחילה כאן".';
+    } else if (mode === 'wait') { D.waitSpot = { x: p.x, y: p.y }; changed(); }
+  });
+  cv.addEventListener('pointermove', (e) => { if (!drag) return; const p = toPlate(e); drag.x = p.x; drag.y = p.y; draw(); });
+  cv.addEventListener('pointerup', () => { if (drag) { drag.x = Math.round(drag.x); drag.y = Math.round(drag.y); drag = null; changed(); } });
+
+  // Timeline: click a key to select it (and jump to it), drag it sideways to move it in time,
+  // Delete / right-click to remove it. Clicking anywhere else scrubs.
+  let scrubbing = false, keyDrag = null, selected = null; // selected = {type, item}
+  const tlX = (f) => { const r = tl.getBoundingClientRect(); return 8 + (f / Math.max(N - 1, 1)) * (r.width - 16); };
+  const tlFrame = (clientX) => { const r = tl.getBoundingClientRect(); return ((clientX - r.left - 8) / (r.width - 16)) * (N - 1); };
+  const scrubTo = (e) => go(tlFrame(e.clientX));
+  const LISTS = { dragon: () => D.dragon, face: () => D.face, fire: () => D.fires };
+  const KIND_NAME = { dragon: 'מפתח מיקום של הדרקון', face: 'תיקון פנים', fire: 'נשיפה' };
+  function hitTest(e) {
+    const r = tl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const near = (row) => Math.abs(y - TL_ROWS[row]) <= 9;
+    if (near('fire')) {
+      const ev = D.fires.find((v) => x >= tlX(v.f) - 4 && x <= tlX(v.f + fireLenP()));
+      if (ev) return { type: 'fire', item: ev };
+    }
+    for (const type of ['dragon', 'face']) {
+      if (!near(type)) continue;
+      let best = null, bd = 7;
+      for (const k of LISTS[type]()) { const d = Math.abs(tlX(k.f) - x); if (d < bd) { bd = d; best = k; } }
+      if (best) return { type, item: best };
+    }
+    return null;
+  }
+  // can `item` sit at frame f without landing on another key of its kind (or overlapping another breath)?
+  function freeAt(type, item, f) {
+    if (type === 'fire') return D.fires.every((v) => v === item || f + fireLenP() <= v.f || f >= v.f + fireLenP());
+    return LISTS[type]().every((k) => k === item || k.f !== f);
+  }
+  function selectHint() {
+    $('sel-hint').textContent = selected
+      ? `נבחר: ${KIND_NAME[selected.type]} בפריים ${selected.item.f} (${(selected.item.f / FPS).toFixed(2)}s) — גרירה בציר הזמן מזיזה, Delete מוחק, Esc מבטל בחירה.`
+      : 'קליק על מפתח בציר הזמן בוחר אותו. גרירה מזיזה אותו בזמן, Delete או קליק ימני מוחקים.';
+  }
+  function deleteSelected() {
+    if (!selected) return false;
+    const list = LISTS[selected.type](), i = list.indexOf(selected.item);
+    if (i >= 0) list.splice(i, 1);
+    selected = null; selectHint(); changed();
+    return true;
+  }
+  tl.addEventListener('pointerdown', (e) => {
+    if (e.button === 2) return;
+    playing = false;
+    tl.setPointerCapture(e.pointerId);
+    const hit = hitTest(e);
+    if (hit) {
+      selected = hit; selectHint();
+      keyDrag = { hit, x0: e.clientX, f0: hit.item.f, moved: false };
+      go(hit.item.f);
+    } else {
+      selected = null; selectHint();
+      scrubbing = true; scrubTo(e);
+    }
+  });
+  tl.addEventListener('pointermove', (e) => {
+    if (keyDrag) {
+      const r = tl.getBoundingClientRect(), perFrame = (r.width - 16) / Math.max(N - 1, 1);
+      if (!keyDrag.moved && Math.abs(e.clientX - keyDrag.x0) < 3) return;
+      keyDrag.moved = true;
+      let f = clamp(Math.round(keyDrag.f0 + (e.clientX - keyDrag.x0) / perFrame), 0, N - 1);
+      // landing on another key: take the nearest free frame instead, so a key can be dragged past its neighbours
+      const { type, item } = keyDrag.hit;
+      if (!freeAt(type, item, f)) {
+        let found = null;
+        for (let d = 1; d < N && found === null; d++) {
+          if (f + d < N && freeAt(type, item, f + d)) found = f + d;
+          else if (f - d >= 0 && freeAt(type, item, f - d)) found = f - d;
+        }
+        if (found === null) return;
+        f = found;
+      }
+      if (f !== keyDrag.hit.item.f) {
+        keyDrag.hit.item.f = f;
+        if (keyDrag.hit.type === 'face') buildFace();
+        selectHint(); go(f);
+      }
+      return;
+    }
+    if (scrubbing) { scrubTo(e); return; }
+    tl.style.cursor = hitTest(e) ? 'ew-resize' : 'pointer';
+  });
+  tl.addEventListener('pointerup', () => {
+    if (keyDrag && keyDrag.moved) changed();
+    keyDrag = null; scrubbing = false;
+  });
+  tl.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const hit = hitTest(e);
+    if (hit) { selected = hit; deleteSelected(); }
+  });
+
+  function addFire() {
+    if (fireAt(frame)) { $('mode-hint').textContent = 'כבר יש נשיפה שמכסה את הפריים הזה.'; return; }
+    // aims at her face; with no face yet, into the frame on the side the dragon faces
+    const fc = faceAt(frame), dp = dragonAt(frame);
+    let aim = { x: W / 2, y: H / 2 };
+    if (fc) aim = { x: Math.round(fc.x), y: Math.round(fc.y) };
+    else if (dp) {
+      const face = manualFacing(frame) ?? (Math.sign(W / 2 - dp.x) || 1);
+      aim = { x: Math.round(clamp(dp.x + face * (0.5 + FIRE_REACH) * dragonW(), 0.1 * W, 0.9 * W)), y: Math.round(clamp(dp.y, 0.1 * H, 0.9 * H)) };
+    }
+    D.fires.push({ f: frame, aim });
+    changed();
+  }
+  // facing by hand: on the dragon key at this frame (one is added on the path if there's none)
+  function setFacing(v) {
+    let k = keyAt(D.dragon, frame);
+    if (!k) {
+      const p = dragonAt(frame) || { x: W / 2, y: H / 2 };
+      k = { f: frame, x: Math.round(p.x), y: Math.round(p.y) };
+      D.dragon.push(k);
+    }
+    k.face = v;
+    changed();
+  }
+  const delKey = (list) => { const i = list.findIndex((k) => k.f === frame); if (i >= 0) { list.splice(i, 1); changed(); } };
+  $('b-fire').onclick = addFire;
+  $('b-face-left').onclick = () => setFacing(-1);
+  $('b-face-right').onclick = () => setFacing(1);
+  $('b-face-auto').onclick = () => setFacing('auto');
+  $('b-del-dragon').onclick = () => delKey(D.dragon);
+  $('b-del-face').onclick = () => delKey(D.face);
+  $('b-del-fire').onclick = () => { const ev = fireAt(frame); if (ev) { D.fires.splice(D.fires.indexOf(ev), 1); changed(); } };
+  document.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+
+  $('b-draft').onclick = () => {
+    undoStack = { dragon: JSON.parse(JSON.stringify(D.dragon)), fires: JSON.parse(JSON.stringify(D.fires)) };
+    Object.assign(D, makeDraft());
+    changed();
+  };
+  $('b-undo').onclick = () => { if (!undoStack) return; D.dragon = undoStack.dragon; D.fires = undoStack.fires; undoStack = null; changed(); };
+
+  $('b-start').onclick = () => go(0);
+  $('b-prev').onclick = () => go(frame - 1);
+  $('b-next').onclick = () => go(frame + 1);
+  $('b-play').onclick = () => { playing = !playing; last = performance.now(); chrome(); };
+  $('b-speed').onclick = () => { speed = speed === 1 ? 0.5 : speed === 0.5 ? 0.25 : 1; $('b-speed').textContent = speed + '×'; };
+
+  function jumpKey(dir) {
+    const fs = [...new Set([...D.dragon.map((k) => k.f), ...D.fires.map((e) => e.f), ...D.face.map((k) => k.f)])].sort((a, b) => a - b);
+    const t = dir > 0 ? fs.find((f) => f > frame) : [...fs].reverse().find((f) => f < frame);
+    if (t !== undefined) go(t);
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT') return;
+    if (e.code === 'Space') { e.preventDefault(); $('b-play').onclick(); }
+    else if (e.key === 'ArrowRight') go(frame + (e.shiftKey ? 10 : 1));
+    else if (e.key === 'ArrowLeft') go(frame - (e.shiftKey ? 10 : 1));
+    else if (e.key === ']') jumpKey(1);
+    else if (e.key === '[') jumpKey(-1);
+    else if (e.key === 'f' || e.key === 'F') addFire();
+    else if (e.key === 'q' || e.key === 'Q') setFacing(-1);
+    else if (e.key === 'e' || e.key === 'E') setFacing(1);
+    else if (e.key === 'r' || e.key === 'R') setFacing('auto');
+    else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); if (!deleteSelected()) delKey(D.dragon); }
+    else if (e.key === 'Escape') { selected = null; selectHint(); drawTimeline(); }
+    else if ('1234'.includes(e.key)) setMode(['dragon', 'face', 'aim', 'wait'][+e.key - 1]);
+  });
+
+  let last = performance.now(), acc = 0;
+  function loop(now) {
+    requestAnimationFrame(loop);
+    const dt = Math.min((now - last) / 1000, 0.1); last = now;
+    if (!playing || !T) return;
+    acc += dt * FPS * speed;
+    if (acc < 1) return;
+    const step = Math.floor(acc); acc -= step;
+    const next = frame + step;
+    if (next >= N) { playing = false; go(N - 1); return; }
+    if (frames[next] && !frames[next].complete) { acc = 0; return; } // wait for the image
+    go(next);
+  }
+
+  // ── loading ──────────────────────────────────────────────────
+  function preloadAround(f) {
+    for (let g = f; g < Math.min(N, f + 60); g++) if (!frames[g]) { const im = new Image(); im.src = `${T.proxy.dir}/${String(g).padStart(6, '0')}.jpg`; frames[g] = im; }
+  }
+  function sliders() {
+    $('draft-sliders').innerHTML = DRAFT.map((s) => `
+      <div class="slider"><label for="s-${s.k}">${s.label}</label><span class="val" id="sv-${s.k}">${D.settings[s.k]}</span>
+      <input type="range" id="s-${s.k}" min="${s.min}" max="${s.max}" step="${s.step}" value="${D.settings[s.k]}"></div>`).join('');
+    DRAFT.forEach((s) => $(`s-${s.k}`).addEventListener('input', (e) => { D.settings[s.k] = parseFloat(e.target.value); $(`sv-${s.k}`).textContent = D.settings[s.k]; changed(); }));
+  }
+
+  async function init() {
+    T = await (await fetch(`../tracking/${PLATE}.json`)).json();
+    FPS = Math.round(T.fps); N = T.frames; W = T.width; H = T.height;
+    $('c-plate').textContent = `${PLATE} · ${W}×${H} · ${FPS}fps · ${N} frames`;
+    const res = await fetch(`/api/direction?plate=${SAVE_AS}`);
+    D = res.ok ? await res.json() : defaults();
+    D.settings = { ...defaults().settings, ...(D.settings || {}) };
+    $('c-save').textContent = res.ok ? 'נטען ✓' : 'חדש — עוד לא נשמר';
+    $('c-save').className = 'chip ' + (res.ok ? 'ok' : 'warn');
+    sliders(); setMode('dragon'); selectHint();
+    for (let g = 0; g < N; g++) { const im = new Image(); im.onload = () => { if (g === frame) draw(); }; im.src = `${T.proxy.dir}/${String(g).padStart(6, '0')}.jpg`; frames[g] = im; }
+    buildFace(); resize(); go(0);
+    requestAnimationFrame(loop);
+  }
+  window.addEventListener('resize', resize);
+  init().catch((err) => { $('c-save').textContent = 'טעינה נכשלה: ' + err.message; $('c-save').className = 'chip warn'; });
+})();
+</script>
+</body>
+</html>
