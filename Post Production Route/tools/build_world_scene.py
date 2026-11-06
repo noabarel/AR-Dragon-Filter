@@ -26,7 +26,7 @@ ANIM_SPEED, FIRE_ANIM_SPEED, ANIM_XFADE = 0.75, 1.0, 0.33
 CRUISE_YAW, HOVER_YAW, FIRE_YAW, AIM_PITCH, BANK = 55.0, 30.0, 80.0, 40.0, 0.5
 SPEED = 0.26
 D_RATE, D_LIFE, D_SPEED, D_SPREAD, D_SIZE, D_RISE, D_EMISSION, D_LIGHT = 0.5, 0.85, 1.05, 1.0, 1.0, 1.0, 3.5, 1.0
-FIRE_AIM = 1.0
+AIM_YAW = 50.0                                 # how far the head turns sideways toward the aim (it can't look back)
 # ── dragon_anim.py / rig_common.py ───────────────────────────────────────────────
 CLIP_FPS, FIRE_LEN, FIRE_FIRST, FIRE_STOP = 24, 96, 24, 72
 BALLS_PER_FRAME, BALL_LIFE = 7, 16
@@ -268,12 +268,14 @@ def build(plate):
 
     # DragonRig: world position, turned toward the camera (Z) and leaning (its local Y = the view axis)
     rig = bpy.data.objects.new('DragonRig', None)
+    aimer = bpy.data.objects.new('DragonAim', None)      # breaths: turns the head onto the aim (see below)
     orient = bpy.data.objects.new('DragonOrient', None)
-    for o in (rig, orient):
+    for o in (rig, aimer, orient):
         sc.collection.objects.link(o)
         o.empty_display_size = 0.3
     rig.rotation_mode = 'XYZ'                  # R = Rz(toward camera) · Ry(bank)
-    orient.parent, orient.rotation_mode = rig, 'XZY'
+    aimer.parent, aimer.rotation_mode = rig, 'QUATERNION'
+    orient.parent, orient.rotation_mode = aimer, 'XZY'
     arm.parent = orient
     arm.scale = (scale,) * 3
     arm.location = -center * scale
@@ -301,6 +303,7 @@ def build(plate):
     base_prev = None
     k_yaw, k_pitch, k_roll = 1 - math.exp(-5 / FPS), 1 - math.exp(-4 / FPS), 1 - math.exp(-4 / FPS)
     aims = {id(e): D.aim_world(e) for e in D.fires}
+    bases, sides = [0.0] * N, [1] * N                     # for the head aiming below
     for f in range(N):
         P = D.pos(f)
         C = D.cam(f)[0]
@@ -318,6 +321,7 @@ def build(plate):
         vx, vy = v.dot(r) * k, -v.z * k                  # px / frame, y down, as in v1
         sp = math.hypot(vx, vy)
         side = D.facing(f)
+        bases[f], sides[f] = base, side
         e = D.fire_at(f)
         if e:
             d = aims[id(e)] - P
@@ -342,7 +346,7 @@ def build(plate):
         rig.keyframe_insert('rotation_euler', frame=f)
         orient.keyframe_insert('rotation_euler', frame=f)
 
-    # ── fire: build_fire's balls from the mouth, turned (in 3D) onto her aim ──
+    # ── fire material + the mouth (dragon_anim.py) ──
     mat = bpy.data.materials.new('fire')
     mat.use_nodes = True
     nt = mat.node_tree
@@ -367,17 +371,72 @@ def build(plate):
     def mouth_world():
         mw = arm.matrix_world
         head_pb, head_b = arm.pose.bones['bone_5'], arm.data.bones['bone_5']
-        delta = (mw.to_3x3() @ head_pb.matrix.to_3x3()) @ (mw.to_3x3() @ head_b.matrix_local.to_3x3()).inverted()
-        d = (delta @ REST_DIR).normalized()
+        # the head's turn since rest, in armature space, applied to the rest breath direction (armature
+        # space), then into the world. (dragon_anim.py takes the turn in world space, which equals this
+        # only while the armature itself isn't rotated — here it is.)
+        delta = head_pb.matrix.to_3x3() @ head_b.matrix_local.to_3x3().inverted()
+        d = (mw.to_3x3() @ (delta @ REST_DIR)).normalized()
         jaw = arm.pose.bones['jaw']
         base = mw @ jaw.head
         tip = base + (mw.to_3x3() @ (jaw.matrix.to_3x3() @ Vector((0, 1, 0)))).normalized() * (JAW_LEN * scale)
         return base.lerp(tip, 0.9) + Vector((0, 0, 0.035 * scale)), d
 
+    per_clip_frame = FPS / CLIP_FPS / FIRE_ANIM_SPEED
+    settings = D.d['settings']
+    w_aim, inherit = settings.get('fireAim', 1.0), settings.get('fireInherit', 0.3)
+
+    # ── the head onto the aim, frame by frame (as director/world.html draws it) ──
+    # The target: from the side the dragon faces, turned toward the aim from where the mouth is now
+    # (× fireAim), at most AIM_YAW sideways and AIM_PITCH up / down, smoothed so the head turns rather
+    # than snaps. Where the head really points (bone_5, the animator's FireBreath) is measured, and what's
+    # missing goes on DragonAim — the body turns, the fire still leaves straight out of the mouth.
+    k_head = 1 - math.exp(-5 / FPS)
+    max_turn = math.radians(60)
+    corr = {}
+    for e in D.fires:
+        aim = aims[id(e)]
+        t_s = None
+        for f in range(int(e['f']), min(N, int(math.ceil(e['f'] + D.fire_len)) + 1)):
+            c = (f - e['f']) / per_clip_frame
+            weight = ease((c - 16) / 8) * (1 - ease((c - FIRE_STOP) / 10))  # in for the breath, out after it
+            aimer.rotation_quaternion = Quaternion()
+            sc.frame_set(f)
+            m, d = mouth_world()
+            side = Vector((math.cos(bases[f]), math.sin(bases[f]), 0)) * sides[f]
+            u = aim - m
+            yaw_a = w_aim * max(-math.radians(AIM_YAW), min(math.radians(AIM_YAW),
+                                math.atan2(side.x * u.y - side.y * u.x, side.x * u.x + side.y * u.y)))
+            pitch_a = max(-math.radians(AIM_PITCH), min(math.radians(AIM_PITCH), w_aim * math.atan2(u.z, math.hypot(u.x, u.y))))
+            fx = side.x * math.cos(yaw_a) - side.y * math.sin(yaw_a)
+            fy = side.x * math.sin(yaw_a) + side.y * math.cos(yaw_a)
+            t = Vector((fx * math.cos(pitch_a), fy * math.cos(pitch_a), math.sin(pitch_a)))
+            t_s = t if t_s is None else (t_s + (t - t_s) * k_head).normalized()
+            if weight <= 0 or w_aim <= 0:
+                continue
+            for _ in range(2):                         # turning the body moves the mouth a little: twice
+                step = d.rotation_difference(t_s)
+                if step.angle > max_turn:
+                    step = Quaternion(step.axis, max_turn)
+                step = Quaternion().slerp(step, weight)
+                rq = rig.matrix_world.to_quaternion()
+                aimer.rotation_quaternion = rq.inverted() @ step @ rq @ aimer.rotation_quaternion
+                bpy.context.view_layer.update()
+                m, d = mouth_world()
+            corr[f] = aimer.rotation_quaternion.copy()
+    q_prev = Quaternion()
+    for f in range(N):
+        q = corr.get(f, Quaternion())
+        if q.dot(q_prev) < 0:
+            q.negate()
+        q_prev = q
+        aimer.rotation_quaternion = q
+        aimer.keyframe_insert('rotation_quaternion', frame=f)
+
+    # ── fire: build_fire's balls, each straight out of the mouth the way it points at its birth, plus a
+    # share (fireInherit) of the mouth's own motion; after that it flies on by itself ──
     random.seed(3)
     life_clip = BALL_LIFE * D_LIFE
     life = life_clip * FPS / CLIP_FPS
-    per_clip_frame = FPS / CLIP_FPS / FIRE_ANIM_SPEED
     light = bpy.data.objects.new('mouthglow', bpy.data.lights.new('mouthglow', 'POINT'))
     light.data.color = (1.0, 0.5, 0.15)
     light.data.energy = 0
@@ -385,20 +444,22 @@ def build(plate):
     n_balls = 0
     light_keys = {}
     for e in D.fires:
+        mouths = {}
+        for f in range(max(0, int(e['f']) - 1), min(N, int(e['f'] + D.fire_len) + 13)):
+            sc.frame_set(f)
+            m, d = mouth_world()
+            mouths[f] = (m.copy(), d.copy())
         births = []
         for c in range(FIRE_FIRST, FIRE_STOP):
             fb = e['f'] + c * per_clip_frame
-            sc.frame_set(int(round(fb)))
-            m, d = mouth_world()
-            births.append((fb, m.copy(), d.copy()))
-        # turn the whole breath by the rotation from its average direction onto the average way to the aim
-        aim = aims[id(e)]
-        d_mean = sum((d for _, _, d in births), Vector()).normalized()
-        u_mean = sum(((aim - m).normalized() for _, m, _ in births), Vector()).normalized()
-        turn = Quaternion().slerp(d_mean.rotation_difference(u_mean), FIRE_AIM)
+            f = min(int(round(fb)), N - 1)
+            if f not in mouths:
+                continue
+            m, d = mouths[f]
+            vel = (mouths.get(f + 1, mouths[f])[0] - mouths.get(f - 1, mouths[f])[0]) / 2 * per_clip_frame
+            births.append((fb, m, d, vel))
         acc = 0.0
-        for fb, m, d in births:
-            d = turn @ d
+        for fb, m, d, vel in births:
             acc += BALLS_PER_FRAME * D_RATE
             n = int(acc)
             acc -= n
@@ -416,7 +477,7 @@ def build(plate):
                     age = t_clip / life_clip
                     alive = 0 <= age <= 1
                     tt = max(t_clip, 0)
-                    o.location = m + bd * speed * tt + Vector((0, 0, 0.0015 * D_RISE * scale * tt ** 1.6))
+                    o.location = m + (bd * speed + vel * inherit) * tt + Vector((0, 0, 0.0015 * D_RISE * scale * tt ** 1.6))
                     s_ = size * (0.03 + 0.2 * age ** 0.7) * (1 - ease((age - 0.8) / 0.2)) if alive else 0
                     o.scale = (s_,) * 3
                     o.color = ramp(age if alive else 1) + [1]
@@ -424,11 +485,12 @@ def build(plate):
                     o.keyframe_insert('scale', frame=f)
                     o.keyframe_insert('color', frame=f)
         for f in range(int(e['f']), int(e['f'] + D.fire_len) + 12):
+            if f not in mouths:
+                continue
             c = (f - e['f']) / per_clip_frame
             on = ease((c - 22) / 4) * (1 - ease((c - (FIRE_STOP + 2)) / 10))
-            sc.frame_set(f)
-            m, d = mouth_world()
-            light_keys[f] = (on * (300 + 80 * math.sin((96 + c) * 2.3)) * D_LIGHT * scale * scale, m + (turn @ d) * 0.4 * scale)
+            m, d = mouths[f]
+            light_keys[f] = (on * (300 + 80 * math.sin((96 + c) * 2.3)) * D_LIGHT * scale * scale, m + d * 0.4 * scale)
     for f in range(N):
         energy, loc = light_keys.get(f, (0.0, None))
         light.data.energy = energy

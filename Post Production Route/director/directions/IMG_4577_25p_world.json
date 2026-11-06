@@ -8,6 +8,8 @@
  "height": 1920,
  "settings": {
   "dragonMeters": 1,
+  "fireAim": 1,
+  "fireInherit": 1,
   "dragonSize": 0.6,
   "chase": 0.06,
   "offsetX": 0.32,
@@ -151,8 +153,8 @@
   {
    "f": 354,
    "aim": {
-    "x": 1009,
-    "y": 933
+    "x": -14,
+    "y": 1005
    }
   },
   {
