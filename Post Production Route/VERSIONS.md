@@ -233,3 +233,31 @@ python tools/make_layer.py IMG_6732_25p
 - `director/`, `solve/`, `tracking/`, `blender/`, `tools/` — הבימוי, השחזור והקוד ברגע הרינדור.
 
 איך משחזרים: `../v2 - world IMG_4577/README.md` (לשכבה), ו-`../v4 - screen test A001/README.md` (לטלפון).
+
+---
+
+## v5.2 — noa + michalFixes · IMG_4577 + החלפת מסך (06.11.2026)
+
+הבימוי של נועה אחרי התיקונים של מיכל:
+
+- **נשיפות:** 158, 403 ו-503.
+- **התגברות אש** בנשיפה האחרונה, מפריים 542, ×2.5, ממשיכה עד סוף הקליפ.
+- **מפתחות** 362–431 הוזזו.
+- **הגדרות:** הגודל האמיתי 1.8 מ', `fireAim` 1, `fireInherit` 1.
+
+### הקבצים
+
+- `renders/IMG_4577_25p_world_dragon.mov` — שכבת הדרקון: ProRes 4444 עם alpha, 610 פריימים, מעל `plates/IMG_4577_25p.mov`.
+- `renders/IMG_4577_25p_world_preview.mp4` — הסרטון הפנימי: הדמות והדרקון.
+- `renders/A001_C581_screen_noa_michalFixes.mp4` — הסרטון הפנימי על מסך הטלפון בשוט A001_C581.
+  - feather של פיקסל אחד על קצה המסך (`--feather 1`).
+- `screen/…_cornerpin_*.txt` — נתוני Corner Pin לאפטר.
+- `director/`, `solve/`, `tracking/`, `blender/`, `tools/` — הבימוי, השחזור והקוד ברגע הרינדור.
+
+### שינויים בקוד בגרסה הזו
+
+- **ההתגברות** (`surge` על נשיפה): בכלי ובבלנדר. מתוארת ב-`tools/build_world_scene.py` (`surge_at`) וב-`director/world.html`.
+- **נשיפות שנוגעות זו בזו** (403 נגמרת ב-503, בדיוק כשהבאה מתחילה) עוברות לטרק FireBreath נוסף ב-NLA. בלי זה הבנייה נכשלה.
+- **feather של המסך:** הוגדר כפרמטר ב-`tools/screen_replace.py`.
+
+איך משחזרים: `../v2 - world IMG_4577/README.md` (לשכבה), ו-`../v4 - screen test A001/README.md` (לטלפון).

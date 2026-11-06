@@ -50,6 +50,24 @@ def sign(v):
     return 1 if v >= 0 else -1
 
 
+# A surge on a breath (e['surge'] = {f, amount, toEnd}), as director/world.html draws it: from plate frame f,
+# over SURGE_RAMP frames, the fire builds up to × amount — more balls, bigger, faster (further), a wider fan;
+# toEnd keeps it burning to the breath's end (FIRE_LEN) instead of stopping at FIRE_STOP.
+SURGE_RAMP = 12
+
+
+def surge_at(e, fb):
+    s = e.get('surge')
+    if not s or fb < s['f']:
+        return 1.0
+    return 1.0 + (s['amount'] - 1.0) * ease((fb - s['f']) / SURGE_RAMP)
+
+
+def fire_stop(e):
+    s = e.get('surge')
+    return FIRE_LEN if s and s.get('toEnd') else FIRE_STOP
+
+
 # ── her direction (a port of director/world.html) ────────────────────────────────
 class WorldDirection:
     def __init__(self, plate):
@@ -285,11 +303,23 @@ def build(plate):
     s = fly_t.strips.new('Fly', 0, fly)
     s.scale = (FPS / CLIP_FPS) / ANIM_SPEED
     s.repeat = math.ceil(N / (32 * s.scale)) + 1
-    fire_t = ad.nla_tracks.new()
-    fire_t.name = 'FireBreath'
+    # each breath on the first FireBreath track it fits on — two breaths can touch (one ends where the
+    # next starts) and the NLA won't put those on one track
+    fire_tracks = []
     xf = ANIM_XFADE * FPS
     for i, e in enumerate(D.fires):
-        st = fire_t.strips.new(f'FireBreath_{i}', e['f'], fire)
+        st = None
+        for tr in fire_tracks:
+            try:
+                st = tr.strips.new(f'FireBreath_{i}', e['f'], fire)
+                break
+            except RuntimeError:
+                continue
+        if st is None:
+            tr = ad.nla_tracks.new()
+            tr.name = f'FireBreath_{len(fire_tracks)}'
+            fire_tracks.append(tr)
+            st = tr.strips.new(f'FireBreath_{i}', e['f'], fire)
         st.scale = (FPS / CLIP_FPS) / FIRE_ANIM_SPEED
         st.blend_in = st.blend_out = xf
         st.extrapolation = 'NOTHING'
@@ -398,7 +428,7 @@ def build(plate):
         t_s = None
         for f in range(int(e['f']), min(N, int(math.ceil(e['f'] + D.fire_len)) + 1)):
             c = (f - e['f']) / per_clip_frame
-            weight = ease((c - 16) / 8) * (1 - ease((c - FIRE_STOP) / 10))  # in for the breath, out after it
+            weight = ease((c - 16) / 8) * (1 - ease((c - fire_stop(e)) / 10))  # in for the breath, out after it
             aimer.rotation_quaternion = Quaternion()
             sc.frame_set(f)
             m, d = mouth_world()
@@ -450,24 +480,25 @@ def build(plate):
             m, d = mouth_world()
             mouths[f] = (m.copy(), d.copy())
         births = []
-        for c in range(FIRE_FIRST, FIRE_STOP):
+        for c in range(FIRE_FIRST, fire_stop(e)):
             fb = e['f'] + c * per_clip_frame
-            f = min(int(round(fb)), N - 1)
-            if f not in mouths:
+            f = int(round(fb))
+            if f > N - 1 or f not in mouths:            # nothing to see after the clip ends
                 continue
             m, d = mouths[f]
             vel = (mouths.get(f + 1, mouths[f])[0] - mouths.get(f - 1, mouths[f])[0]) / 2 * per_clip_frame
             births.append((fb, m, d, vel))
         acc = 0.0
         for fb, m, d, vel in births:
-            acc += BALLS_PER_FRAME * D_RATE
+            a = surge_at(e, fb)
+            acc += BALLS_PER_FRAME * D_RATE * (1 + 1.5 * (a - 1))
             n = int(acc)
             acc -= n
             for _ in range(n):
-                jitter = Vector((random.gauss(0, 1), random.gauss(0, 1), random.gauss(0, 1))) * 0.16 * D_SPREAD
+                jitter = Vector((random.gauss(0, 1), random.gauss(0, 1), random.gauss(0, 1))) * 0.16 * D_SPREAD * (1 + 0.25 * (a - 1))
                 bd = (d + jitter).normalized()
-                speed = random.uniform(0.07, 0.1) * D_SPEED * scale
-                size = random.uniform(0.45, 0.85) * D_SIZE * scale
+                speed = random.uniform(0.07, 0.1) * D_SPEED * scale * (1 + 0.5 * (a - 1))
+                size = random.uniform(0.45, 0.85) * D_SIZE * scale * (1 + 0.75 * (a - 1))
                 o = bpy.data.objects.new(f'flame{n_balls:04d}', blob)
                 fire_col.objects.link(o)
                 n_balls += 1
@@ -488,7 +519,7 @@ def build(plate):
             if f not in mouths:
                 continue
             c = (f - e['f']) / per_clip_frame
-            on = ease((c - 22) / 4) * (1 - ease((c - (FIRE_STOP + 2)) / 10))
+            on = ease((c - 22) / 4) * (1 - ease((c - (fire_stop(e) + 2)) / 10)) * surge_at(e, f)
             m, d = mouths[f]
             light_keys[f] = (on * (300 + 80 * math.sin((96 + c) * 2.3)) * D_LIGHT * scale * scale, m + d * 0.4 * scale)
     for f in range(N):

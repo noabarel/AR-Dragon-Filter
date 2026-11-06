@@ -25,6 +25,7 @@ FF = os.path.expandvars(r'%LOCALAPPDATA%/Microsoft/WinGet/Packages/Gyan.FFmpeg_M
                         r'/ffmpeg-9.0.2-full_build/bin/ffmpeg.exe')
 CW, CH = 360, 640              # the straightened screen, for finding the app's buttons
 SOFT = 1.1                     # px blur on the inserted picture (the phone is a little out of focus)
+FEATHER = 1.0                  # px feather on the screen's edge (--feather N)
 
 
 def rect_H(quad, w, h):
@@ -149,7 +150,7 @@ def main(plate, insert, out_name):
         # the screen, minus the app's buttons: those stay the plate's own (live: the timer keeps counting)
         Ha = cv2.getPerspectiveTransform(np.float32([[0, 0], [CW, 0], [CW, CH], [0, CH]]), np.float32(quad))
         mask = cv2.warpPerspective(np.ones((CH, CW), np.float32) - app_m, Ha, (W, H), flags=cv2.INTER_LINEAR)
-        mask = cv2.GaussianBlur(mask, (0, 0), 0.7)[..., None]
+        mask = cv2.GaussianBlur(mask, (0, 0), FEATHER)[..., None] if FEATHER > 0 else mask[..., None]
         front = thumb_matte(im, hand)[..., None] * mask
         base = im.astype(np.float32)
         outf = base * (1 - mask) + screen * mask
@@ -165,4 +166,9 @@ def main(plate, insert, out_name):
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:4])
+    args = sys.argv[1:]
+    if '--feather' in args:
+        i = args.index('--feather')
+        FEATHER = float(args[i + 1])
+        del args[i:i + 2]
+    main(*args[:3])
