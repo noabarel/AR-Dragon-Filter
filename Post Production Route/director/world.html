@@ -168,7 +168,7 @@
   const show = { floor: true, points: true, foot: true };
 
   const WORLD = [
-    { k: 'dragonMeters', label: 'הגודל האמיתי של הדרקון (רוחב, מטר)', min: 0.3, max: 3, step: 0.05, def: 1.0 },
+    { k: 'dragonMeters', label: 'הגודל האמיתי של הדרקון (רוחב, מטר) — מגדיל/מקטין אותו לאורך כל הסרטון, באותם מקומות', min: 0.3, max: 3, step: 0.05, def: 1.0 },
     { k: 'fireAim', label: 'האש: כמה הראש מכוון אל המטרה תוך כדי (0 = לאן שהגוף פונה, 1 = תמיד אל המטרה)', min: 0, max: 1, step: 0.05, def: 1 },
     { k: 'fireInherit', label: 'האש: כמה היא נסחפת עם תנועת הדרקון (0 = בכלל לא, 1 = לגמרי)', min: 0, max: 1, step: 0.05, def: 0.3 },
   ];
@@ -743,10 +743,12 @@
   });
   cv.addEventListener('pointermove', (e) => { if (!drag) return; const p = toPlate(e); drag.x = p.x; drag.y = p.y; draw(); chrome(); });
   cv.addEventListener('pointerup', () => { if (drag) { drag.x = Math.round(drag.x); drag.y = Math.round(drag.y); drag = null; changed(); } });
+  // the wheel: the key at this frame — or, with several dragon keys selected, all of them together
   cv.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const k = keyHere();
-    setSize(k, (k.size ?? defaultSize()) * Math.pow(1.0015, -e.deltaY));
+    const k = Math.pow(1.0015, -e.deltaY);
+    const picked = sel.filter((s) => s.type === 'dragon').map((s) => s.item);
+    for (const key of picked.length > 1 ? picked : [keyHere()]) setSize(key, (key.size ?? defaultSize()) * k);
     changed();
   }, { passive: false });
   $('s-size').addEventListener('input', (e) => { const k = keyHere(); setSize(k, +e.target.value); changed(); });
@@ -1029,8 +1031,21 @@
     $(id).innerHTML = list.map((s) => `
       <div class="slider"><label for="s-${s.k}">${s.label}</label><span class="val" id="sv-${s.k}">${D.settings[s.k]}</span>
       <input type="range" id="s-${s.k}" min="${s.min}" max="${s.max}" step="${s.step}" value="${D.settings[s.k]}"></div>`).join('');
-    list.forEach((s) => $(`s-${s.k}`).addEventListener('input', (e) => { D.settings[s.k] = parseFloat(e.target.value); $(`sv-${s.k}`).textContent = D.settings[s.k]; changed(); }));
+    list.forEach((s) => $(`s-${s.k}`).addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      // The real size: the dragon stays where it is in the world and gets bigger / smaller, so every
+      // key's on-screen size scales with it (scaled from where the drag started — no rounding drift).
+      if (s.k === 'dragonMeters') {
+        scaleBase = scaleBase || { dw: D.settings.dragonMeters, sizes: D.dragon.map((k) => k.size ?? defaultSize()), wait: D.waitSpot.size || defaultSize() };
+        const r = v / scaleBase.dw;
+        D.dragon.forEach((k, i) => { k.size = Math.round(scaleBase.sizes[i] * r); });
+        D.waitSpot.size = Math.round(scaleBase.wait * r);
+      }
+      D.settings[s.k] = v; $(`sv-${s.k}`).textContent = v; changed();
+    }));
+    if ($('s-dragonMeters')) $('s-dragonMeters').addEventListener('change', () => { scaleBase = null; });
   }
+  let scaleBase = null;
 
   async function init() {
     T = await (await fetch(`../tracking/${PLATE}.json`)).json();
