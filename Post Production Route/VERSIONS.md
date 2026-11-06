@@ -24,3 +24,94 @@ blender.exe -b --factory-startup --python tools/build_blender_scene.py -- IMG_67
 blender.exe -b blender/IMG_6732_25p_dragon.blend -a
 python tools/make_layer.py IMG_6732_25p
 ```
+
+---
+
+## v2 — הדרקון בעולם · IMG_4577 (הבימוי של נועה, 06.11.2026)
+
+הדרקון יושב בעולם של הצילום: כשהאייפון זז הוא נשאר במקום ביחס לרחוב, וגדל או קטן לפי המרחק מהמצלמה. אין הסתרה ואין צל.
+
+### מה יש בתיקייה
+
+| קובץ | מה זה |
+|---|---|
+| `director/directions/IMG_4577_25p_world.json` | **הבימוי.** המקור של כל השאר. |
+| `solve/IMG_4577_25p_world.json` | המצלמה של האייפון בכל פריים (שחזור). |
+| `solve/IMG_4577_25p_tracks.json` | נקודות המעקב שהשחזור חושב מהן. |
+| `tracking/IMG_4577_25p.json` | זיהוי הפנים שלה בכל פריים (לכיוון האוטומטי). |
+| `blender/IMG_4577_25p_world.blend` | הסצנה שנבנתה מהבימוי. |
+| `renders/IMG_4577_25p_world_dragon.mov` | **השכבה:** ProRes 4444 עם alpha, 25fps, 610 פריימים, 1080×1920. מעל `plates/IMG_4577_25p.mov` מפריים 0. |
+| `renders/IMG_4577_25p_world_preview.mp4` | תצוגה מקדימה: השכבה מעל הצילום. |
+| `tools/`, `director/world.html` | הקוד בדיוק כמו שהיה כשזה נוצר. |
+
+ה-plate עצמו (394MB) לא שוכפל. הוא נוצר מחדש מהמקור עם `tools/make_plate.py`, ראו למטה.
+
+### פורמט הבימוי (JSON)
+
+כל המספרים הם בפיקסלים של ה-plate (1080×1920, ‏(0,0) = שמאל-למעלה) ובפריימים של ה-plate (25fps, מ-0).
+
+```json
+{
+  "version": 1, "space": "world", "plate": "IMG_4577_25p",
+  "fps": 25, "frames": 610, "width": 1080, "height": 1920,
+  "settings": { "dragonMeters": 1, "dragonSize": 0.6, "...": "סליידרי הטיוטה" },
+  "waitSpot": { "f": 0, "x": 324, "y": 806, "size": 648 },
+  "dragon": [ { "f": 150, "x": 1524, "y": 784, "size": 479, "face": -1 } ],
+  "fires":  [ { "f": 128, "aim": { "x": 746, "y": 785 }, "aimDepth": 8.2 } ],
+  "face":   [ { "f": 0, "x": 0, "y": 0 } ]
+}
+```
+
+- **`dragon`** — המפתחות של הדרקון.
+  - `x`, `y`: איפה מרכז הדרקון על המסך בפריים `f`. מותר גם מחוץ לפריים.
+  - `size`: כמה פיקסלים רוחב הוא נראה שם.
+  - מ-`size` ומ-`dragonMeters` (הרוחב האמיתי שלו במטרים) יוצא המרחק מהמצלמה: `מרחק = focal × dragonMeters / size`.
+  - מהמיקום והמרחק, דרך המצלמה של אותו פריים, יוצאת נקודה בעולם. בין המפתחות הדרקון נע בקו מעוגל (Catmull-Rom) בעולם.
+  - `face`, לא חובה: `-1` = פונה שמאלה, `1` = ימינה, `"auto"` = חזרה לכיוון האוטומטי. חל מהמפתח הזה והלאה.
+- **`fires`** — נשיפות.
+  - `f`: הפריים שבו ה-FireBreath מתחיל. כל נשיפה היא 100 פריימים, והאש עצמה בפריימים 25–75 שלה.
+  - `aim`: לאן היא מכוונת, על המסך בפריים `f`, במרחק של הדרקון (או `aimDepth` מטרים, אם קיים).
+- **`face`** — תיקוני פנים ידניים, אם הזיהוי פספס.
+- **`waitSpot`, `settings`** — בשביל "צור טיוטה". הם לא משפיעים על הרינדור, חוץ מ-`dragonMeters`.
+
+**מצלמה (`solve/…_world.json`):**
+- `focal_px` = 1600, ונקודת המרכז ב-`principal_px`.
+- `cams[f]`: `C` = מיקום במטרים, ו-`R` = מטריצה 3×3 שהעמודות שלה הן ימין / למעלה / אחורה של המצלמה בעולם. המצלמה מסתכלת אל ‎`-R[:,2]`.
+- `quality`: `solved` = מדויק (~1px), `chained` = בקירוב, נמשך פריים-לפריים בפאנים מהירים.
+- העולם: מטרים, Z למעלה, הרצפה משוערת ב-1.35 מ' מתחת לטלפון.
+
+### לשחזר (מתוך `Post Production Route/`)
+
+אם רק הבימוי השתנה, מספיקים שלבים 5–7. שלבים 1–4 צריך רק אם מתחילים מאפס.
+
+1. **Plate מהמקור** (המקור רק נקרא):
+   ```
+   python tools/make_plate.py "iPhoneShots/טסט מצולם מיראז׳/IMG_4577.MOV" IMG_4577_25p --hdr
+   ```
+   המקור: אייפון 17 Pro, 4K HDR (HLG), ‏24fps. התוצאה: 1080×1920, ‏25fps (כל פריים נשמר), SDR.
+2. **זיהוי פנים + פריימי proxy לכלי:**
+   ```
+   C:/Users/noaba/.venvs/dragon-post/Scripts/python.exe tools/track_person.py IMG_4577_25p
+   ```
+3. **מעקב נקודות.** נפתח חלון בלנדר, והוא נסגר לבד:
+   ```
+   blender.exe --factory-startup --python tools/track_plate.py -- IMG_4577_25p
+   ```
+4. **שחזור המצלמה:**
+   ```
+   C:/Users/noaba/.venvs/dragon-post/Scripts/python.exe tools/solve_rotation.py IMG_4577_25p
+   ```
+5. **הבימוי:** מעתיקים את `director/directions/IMG_4577_25p_world.json` מהתיקייה הזו אל `director/directions/`.
+   - אפשר לערוך אותו בכלי: http://localhost:5181/director/world.html?plate=IMG_4577_25p
+   - את השרת מפעילים עם `tools/director_server.py`.
+6. **בלנדר:**
+   ```
+   blender.exe -b --factory-startup --python tools/build_world_scene.py -- IMG_4577_25p
+   blender.exe -b blender/IMG_4577_25p_world.blend -a
+   ```
+7. **השכבה:**
+   ```
+   python tools/make_layer.py IMG_4577_25p_world
+   ```
+
+`blender.exe` = `C:/Program Files/Blender Foundation/Blender 5.0/blender.exe` (5.0.1).

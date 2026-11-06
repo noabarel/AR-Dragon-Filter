@@ -1,0 +1,33 @@
+clip 1080x1920, 610 frames, fps 25.0
+frame 0: 0 live, +541 new, total 541, 75s
+frame 20: 518 live, +37 new, total 578, 88s
+frame 40: 502 live, +50 new, total 628, 102s
+frame 60: 507 live, +35 new, total 663, 116s
+frame 80: 528 live, +27 new, total 690, 128s
+frame 100: 551 live, +22 new, total 712, 142s
+frame 120: 561 live, +26 new, total 738, 157s
+frame 140: 572 live, +16 new, total 754, 168s
+frame 160: 581 live, +18 new, total 772, 180s
+frame 180: 596 live, +6 new, total 778, 190s
+frame 200: 599 live, +7 new, total 785, 202s
+frame 220: 598 live, +12 new, total 797, 214s
+frame 240: 604 live, +5 new, total 802, 226s
+frame 260: 607 live, +7 new, total 809, 237s
+frame 280: 607 live, +8 new, total 817, 250s
+frame 300: 598 live, +14 new, total 831, 263s
+frame 320: 606 live, +11 new, total 842, 275s
+frame 340: 613 live, +4 new, total 846, 285s
+frame 360: 605 live, +12 new, total 858, 299s
+frame 380: 613 live, +16 new, total 874, 314s
+frame 400: 585 live, +52 new, total 926, 334s
+frame 420: 522 live, +81 new, total 1007, 359s
+frame 440: 508 live, +87 new, total 1094, 384s
+frame 460: 244 live, +234 new, total 1328, 431s
+frame 480: 330 live, +188 new, total 1516, 464s
+frame 500: 325 live, +159 new, total 1675, 495s
+frame 520: 237 live, +278 new, total 1953, 540s
+frame 540: 322 live, +192 new, total 2145, 574s
+frame 560: 76 live, +142 new, total 2287, 597s
+frame 580: 17 live, +172 new, total 2459, 608s
+frame 600: 73 live, +242 new, total 2701, 623s
+done: 2496 tracks, 625s

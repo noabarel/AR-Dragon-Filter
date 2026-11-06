@@ -1,9 +1,10 @@
 """Turn the rendered PNG sequence into the deliverables:
 
-  renders/<plate>_dragon.mov    ProRes 4444 with alpha, 25 fps — the layer for Premiere / After Effects
-  renders/<plate>_preview.mp4   H.264, the layer over the plate — a quick look, not for the edit
+  renders/<name>_dragon.mov    ProRes 4444 with alpha, 25 fps — the layer for Premiere / After Effects
+  renders/<name>_preview.mp4   H.264, the layer over the plate — a quick look, not for the edit
 
-    python tools/make_layer.py IMG_6732_25p
+    python tools/make_layer.py IMG_6732_25p          (the screen layer, render dir IMG_6732_25p)
+    python tools/make_layer.py IMG_6732_25p_world    (the world layer, over the same plate)
 """
 import glob, os, subprocess, sys
 
@@ -18,13 +19,14 @@ def run(args):
     subprocess.run([FF, '-v', 'error', '-y', *args], check=True)
 
 
-def main(plate):
-    seq = os.path.join(RENDER_DIR, plate, '%04d.png')
-    n = len(glob.glob(os.path.join(RENDER_DIR, plate, '*.png')))
+def main(name):
+    plate = name[:-len('_world')] if name.endswith('_world') else name
+    seq = os.path.join(RENDER_DIR, name, '%04d.png')
+    n = len(glob.glob(os.path.join(RENDER_DIR, name, '*.png')))
     out_dir = os.path.join(ROOT, 'renders')
     os.makedirs(out_dir, exist_ok=True)
-    mov = os.path.join(out_dir, plate + '_dragon.mov')
-    mp4 = os.path.join(out_dir, plate + '_preview.mp4')
+    mov = os.path.join(out_dir, name + '_dragon.mov')
+    mp4 = os.path.join(out_dir, name + '_preview.mp4')
     # the layer: every rendered frame, with its alpha
     run(['-framerate', '25', '-start_number', '0', '-i', seq,
          '-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le', '-alpha_bits', '16',

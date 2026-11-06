@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dragon Director · World</title>
+<style>
+  :root {
+    --bg: #101216; --panel: #181b21; --raise: #222731; --line: #2d333d;
+    --fg: #e9ebef; --muted: #8f98a7; --ember: #ff7a2f; --spot: #f1cf4a; --face: #3fd3b0; --track: #5fd068; --world: #78c8ff;
+    --font: system-ui, -apple-system, 'Segoe UI', Arial, sans-serif; --mono: ui-monospace, Consolas, monospace;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 var(--font); height: 100vh; display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
+  header { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .chip { font-family: var(--mono); font-size: 12px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); direction: ltr; }
+  .chip.ok { color: var(--track); border-color: var(--track); }
+  .chip.warn { color: var(--ember); border-color: var(--ember); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 0; }
+  #view { position: relative; min-height: 0; background: #0a0b0d; }
+  #view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  aside { border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; padding: 12px 14px 24px; }
+  aside h2 { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 16px 0 8px; font-weight: 600; }
+  aside h2:first-child { margin-top: 0; }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button { font: inherit; font-size: 13px; color: var(--fg); background: var(--raise); border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; cursor: pointer; text-align: center; }
+  button:hover { border-color: var(--muted); }
+  button[aria-pressed="true"] { border-color: var(--ember); color: var(--ember); }
+  button.primary { border-color: var(--ember); background: #3a2418; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--face); outline-offset: 2px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+  .row > button { flex: 1 1 auto; }
+  .hint { color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
+  .slider { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin-bottom: 10px; }
+  .slider label { font-size: 12.5px; }
+  .slider .val { font-family: var(--mono); font-size: 12px; color: var(--spot); direction: ltr; }
+  .slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--ember); direction: ltr; }
+  .slider input:disabled { opacity: 0.4; }
+  .readout { font-family: var(--mono); font-size: 12px; color: var(--world); direction: rtl; margin: 2px 0 8px; }
+  .toggles { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12.5px; }
+  .toggles label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
+  .legend { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-left: 6px; vertical-align: -2px; }
+  footer { border-top: 1px solid var(--line); padding: 6px 14px 10px; display: grid; gap: 6px; }
+  .transport { display: flex; align-items: center; gap: 8px; direction: ltr; }
+  .transport button { padding: 5px 10px; }
+  #timeline { width: 100%; height: 108px; display: block; cursor: pointer; direction: ltr; }
+  kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; background: var(--raise); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🐉 Dragon Director · עולם</h1>
+  <span class="chip" id="c-plate">—</span>
+  <span class="chip" id="c-frame">frame 0</span>
+  <span class="chip" id="c-cam">—</span>
+  <span class="chip" id="c-face">—</span>
+  <span class="chip" id="c-dir">—</span>
+  <span class="chip" id="c-save">טוען…</span>
+</header>
+
+<main>
+  <div id="view"><canvas id="cv"></canvas></div>
+  <aside>
+    <h2>מה הקליק על התמונה עושה</h2>
+    <div class="modes" role="group" aria-label="מצב עריכה">
+      <button data-mode="dragon" aria-pressed="true">🐉 מיקום הדרקון <kbd>1</kbd></button>
+      <button data-mode="face" aria-pressed="false">🙂 תיקון פנים <kbd>2</kbd></button>
+      <button data-mode="aim" aria-pressed="false">🎯 כיוון האש <kbd>3</kbd></button>
+      <button data-mode="wait" aria-pressed="false">📍 נקודת המתנה <kbd>4</kbd></button>
+    </div>
+    <p class="hint" id="mode-hint"></p>
+
+    <h2>הדרקון בפריים הנוכחי</h2>
+    <div class="slider">
+      <label for="s-size">כמה גדול הוא נראה כאן (= כמה רחוק מהמצלמה)</label><span class="val" id="sv-size">—</span>
+      <input type="range" id="s-size" min="60" max="2200" step="1">
+    </div>
+    <p class="readout" id="readout">—</p>
+    <p class="hint">גלגלת העכבר על התמונה (או <kbd>+</kbd> / <kbd>-</kbd>) מגדילה ומקטינה. גדול = קרוב למצלמה. הדרקון נשאר במקום שלו בעולם בין המפתחות, גם כשהאייפון זז.</p>
+    <div class="row">
+      <button id="b-fire" class="primary">🔥 נשיפה מתחילה כאן <kbd>F</kbd></button>
+    </div>
+    <div class="row">
+      <button id="b-face-left">◀ פונה שמאלה <kbd>Q</kbd></button>
+      <button id="b-face-right">פונה ימינה ▶ <kbd>E</kbd></button>
+      <button id="b-face-auto">כיוון אוטומטי <kbd>R</kbd></button>
+    </div>
+    <p class="hint">הכיוון חל מהפריים הנוכחי ואילך, עד שתשני אותו שוב. "אוטומטי": לכיוון האש בזמן נשיפה, לכיוון התנועה, אליה, ובלי פנים — אל תוך הפריים.</p>
+    <div class="row">
+      <button id="b-del-dragon">מחק מפתח דרקון</button>
+      <button id="b-del-face">מחק תיקון פנים</button>
+      <button id="b-del-fire">מחק נשיפה</button>
+    </div>
+    <p class="hint" id="sel-hint" style="color: var(--fg)"></p>
+
+    <h2>תצוגה</h2>
+    <div class="toggles">
+      <label><input type="checkbox" id="t-floor" checked> רשת רצפה</label>
+      <label><input type="checkbox" id="t-points" checked> נקודות מעקב</label>
+      <label><input type="checkbox" id="t-foot" checked> רגל לרצפה</label>
+    </div>
+    <p class="hint">הרשת והנקודות הן "העולם" שהמצלמה שוחזרה ממנו: אם הן נדבקות לקירות ולרצפה כשמנגנים — השחזור טוב, והדרקון יידבק באותה מידה.</p>
+
+    <h2>העולם</h2>
+    <div id="world-sliders"></div>
+
+    <h2>טיוטה אוטומטית</h2>
+    <p class="hint">אותם ביטים, בעולם: יורק אש מחוץ לפריים → מחכה ליד נקודת ההמתנה → עף אליה → נושף כשהיא עוצרת → רודף. המרחק שלה מהמצלמה מוערך מגודל הפנים.</p>
+    <div id="draft-sliders"></div>
+    <div class="row">
+      <button id="b-draft" class="primary">צור טיוטה</button>
+      <button id="b-undo">בטל</button>
+    </div>
+    <div class="row">
+      <button id="b-import">ייבא מחדש מהבימוי של v1</button>
+    </div>
+
+    <h2>מקרא</h2>
+    <div class="legend">
+      <div><i style="background:var(--track)"></i>הפנים זוהו / מצלמה שוחזרה בפריים</div>
+      <div><i style="background:var(--spot)"></i>מצלמה בקירוב (פאן מהיר — עוקב פריים-לפריים, זולג מעט)</div>
+      <div><i style="background:var(--ember)"></i>נשיפה · מצלמה משוערת (אין מידע — מוחזקת)</div>
+      <div><i style="background:var(--face)"></i>תיקון פנים ידני</div>
+      <div><i style="background:var(--spot)"></i>מפתח של הדרקון</div>
+      <div><i style="background:var(--world)"></i>רצפה ונקודות העולם</div>
+    </div>
+
+    <h2>קיצורים</h2>
+    <p class="hint"><kbd>רווח</kbd> נגן/עצור · <kbd>←</kbd><kbd>→</kbd> פריים · <kbd>Shift</kbd>+חץ 10 · <kbd>[</kbd><kbd>]</kbd> מפתח קודם/הבא · <kbd>Delete</kbd> מחק מסומן · <kbd>Esc</kbd> בטל בחירה · קליק ימני על מפתח בציר הזמן מוחק</p>
+    <p class="hint" id="file-hint"></p>
+  </aside>
+</main>
+
+<footer>
+  <div class="transport">
+    <button id="b-start">⏮</button>
+    <button id="b-prev">◀</button>
+    <button id="b-play">▶ נגן</button>
+    <button id="b-next">▶</button>
+    <button id="b-speed">1×</button>
+    <span class="chip" id="c-time">0.00s</span>
+  </div>
+  <canvas id="timeline"></canvas>
+</footer>
+
+<script>
+(() => {
+  const PARAMS = new URLSearchParams(location.search);
+  const PLATE = PARAMS.get('plate') || 'IMG_6732_25p';
+  // ?as=<name> saves under another name (tests, alternative takes)
+  const SAVE_AS = PARAMS.get('as') || PLATE + '_world';
+  const CLIP_FPS = 24;                 // FireBreath is authored at 24 fps
+  const FIRE_LEN = 96, FIRE_BREATH = [24, 72], FIRE_WINDUP_END = 26; // clip frames
+  const FIRE_REACH = 0.56;             // Blender-ball reach, × the dragon's width
+  const HEAD_R_M = 0.1;                // her head "radius" (eye-mouth × 1.5) in metres, for her distance
+
+  // ── state ────────────────────────────────────────────────────
+  let T = null, S = null;    // tracking file, camera solve (world)
+  let FPS = 25, N = 1, W = 1080, H = 1920, F = 1500, CX = 540, CY = 960;
+  let frame = 0, playing = false, speed = 1, mode = 'dragon';
+  const frames = [];
+  let D = null, undoStack = null;
+  const show = { floor: true, points: true, foot: true };
+
+  const WORLD = [
+    { k: 'dragonMeters', label: 'הגודל האמיתי של הדרקון (רוחב, מטר)', min: 0.3, max: 3, step: 0.05, def: 1.0 },
+  ];
+  const DRAFT = [
+    { k: 'dragonSize', label: 'גודל ברירת מחדל על המסך (× רוחב)', min: 0.2, max: 1.2, step: 0.01, def: 0.6 },
+    { k: 'chase', label: 'מהירות רדיפה', min: 0.01, max: 0.2, step: 0.005, def: 0.06 },
+    { k: 'offsetX', label: 'מרחק צדדי ממנה בזמן רדיפה (× רוחב)', min: 0, max: 0.8, step: 0.01, def: 0.32 },
+    { k: 'offsetY', label: 'גובה מעליה בזמן רדיפה (× גובה)', min: -0.3, max: 0.3, step: 0.01, def: 0.08 },
+    { k: 'stopSpeed', label: 'כמה לאט נחשב "עוצרת" (× רוחב לשנייה)', min: 0.02, max: 0.6, step: 0.01, def: 0.18 },
+    { k: 'minStop', label: 'כמה זמן היא צריכה לעצור (שניות)', min: 0.08, max: 1.5, step: 0.04, def: 0.32 },
+    { k: 'cooldown', label: 'מנוחה בין נשיפות (שניות)', min: 0, max: 3, step: 0.1, def: 0.4 },
+    { k: 'introFire', label: 'נשיפת פתיחה מחוץ לפריים (שנייה; 0 = בלי)', min: 0, max: 5, step: 0.1, def: 0.4 },
+    { k: 'introSide', label: 'מאיזה צד נשיפת הפתיחה (1- = משמאל, 1 = מימין)', min: -1, max: 1, step: 2, def: -1 },
+  ];
+
+  const defaults = () => ({
+    version: 1, space: 'world', plate: PLATE, fps: FPS, frames: N, width: W, height: H,
+    settings: Object.fromEntries([...WORLD, ...DRAFT].map((s) => [s.k, s.def])),
+    waitSpot: { f: 0, x: 0.3 * W, y: 0.42 * H, size: 0.6 * W },
+    // [{f, x, y, size, face?}]: where the dragon is on screen at frame f and how wide it looks (px).
+    // The size gives its distance from the camera; between keys it moves in the world.
+    dragon: [],
+    fires: [],    // [{f, aim:{x,y}, aimDepth?}] — the aim on screen at frame f (at the dragon's distance unless aimDepth, m)
+    face: [],     // [{f, x, y}] manual face corrections (screen)
+  });
+
+  // ── helpers ──────────────────────────────────────────────────
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const byF = (a, b) => a.f - b.f;
+  const clipToPlate = (c) => (c / CLIP_FPS) * FPS;
+  const fireLenP = () => clipToPlate(FIRE_LEN);
+  const keyAt = (list, f) => list.find((k) => k.f === f);
+  const fireAt = (f) => D.fires.find((e) => f >= e.f && f < e.f + fireLenP());
+  const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+  // ── the camera (solve/<plate>_world.json: metres, Z up, floor z = 0) ──
+  const cam = (f) => S.cams[clamp(Math.round(f), 0, N - 1)];
+  function project(f, P) { // world → plate px at frame f (+ distance in front of the camera)
+    const c = cam(f), R = c.R, d = sub(P, c.C);
+    const x = R[0][0] * d[0] + R[1][0] * d[1] + R[2][0] * d[2];
+    const y = R[0][1] * d[0] + R[1][1] * d[1] + R[2][1] * d[2];
+    const depth = -(R[0][2] * d[0] + R[1][2] * d[1] + R[2][2] * d[2]);
+    if (depth < 0.02) return { x: NaN, y: NaN, depth };
+    return { x: CX + F * x / depth, y: CY - F * y / depth, depth };
+  }
+  function unproject(f, x, y, depth) { // plate px at frame f, `depth` metres in front → world
+    const c = cam(f), R = c.R, a = (x - CX) / F * depth, b = -(y - CY) / F * depth, z = -depth;
+    return [0, 1, 2].map((i) => c.C[i] + R[i][0] * a + R[i][1] * b + R[i][2] * z);
+  }
+  // solved = fitted to the whole shot (~1px); chained = walked on frame to frame through fast pans (drifts a little)
+  const camQuality = (f) => { const c = cam(f); return c.quality || (c.filled ? 'filled' : 'solved'); };
+  const rightH = (f) => { const R = cam(f).R; return norm([R[0][0], R[1][0], 0]); }; // the camera's right, level
+  const DWm = () => D.settings.dragonMeters;
+  const defaultSize = () => D.settings.dragonSize * W;
+  const sizeToDepth = (size) => F * DWm() / Math.max(size, 4);
+
+  // ── the dragon: keys on screen → points in the world → Catmull-Rom → back on screen ──
+  let KW = null; // key world points (cleared on every change)
+  const keyWorlds = () => KW || (KW = D.dragon.map((k) => unproject(k.f, k.x, k.y, sizeToDepth(k.size ?? defaultSize()))));
+  function dragonWorld(f) {
+    const k = D.dragon, P = keyWorlds();
+    if (!k.length) return null;
+    if (f <= k[0].f) return P[0];
+    if (f >= k[k.length - 1].f) return P[k.length - 1];
+    let i = 0;
+    while (k[i + 1].f < f) i++;
+    const i0 = Math.max(i - 1, 0), i3 = Math.min(i + 2, k.length - 1);
+    const t = (f - k[i].f) / (k[i + 1].f - k[i].f), t2 = t * t, t3 = t2 * t;
+    const cr = (a, b, c, d) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+    return [0, 1, 2].map((j) => cr(P[i0][j], P[i][j], P[i + 1][j], P[i3][j]));
+  }
+  function dragonAt(f) { // on screen at frame f
+    const P = dragonWorld(f);
+    if (!P) return null;
+    const p = project(f, P);
+    return { ...p, size: F * DWm() / Math.max(p.depth, 0.02), P };
+  }
+
+  // the aim of a breath, in the world: her click at the breath's first frame, at the dragon's distance
+  function aimWorld(ev) {
+    const dp = dragonAt(ev.f);
+    const depth = ev.aimDepth || (dp && dp.depth > 0.05 ? dp.depth : sizeToDepth(defaultSize()));
+    return unproject(ev.f, ev.aim.x, ev.aim.y, depth);
+  }
+
+  // The face per frame (screen), as in the screen tool
+  let faceCache = null;
+  function buildFace() {
+    const known = new Array(N).fill(null);
+    const manual = [...D.face].sort(byF);
+    const near = new Array(N).fill(false);
+    for (const m of manual) for (let f = Math.max(0, m.f - 6); f <= Math.min(N - 1, m.f + 6); f++) near[f] = true;
+    for (const e of T.track) if (e.ok && e.face >= 0.5 && !near[e.f]) known[e.f] = { x: e.hx, y: e.hy, r: e.hr, src: 'track' };
+    for (const m of manual) known[m.f] = { x: m.x, y: m.y, r: lastR(m.f), src: 'manual' };
+    const out = known.slice();
+    let prev = -1;
+    for (let f = 0; f < N; f++) {
+      if (!known[f]) continue;
+      if (prev >= 0 && f - prev > 1 && f - prev <= FPS) {
+        for (let g = prev + 1; g < f; g++) {
+          const t = (g - prev) / (f - prev), a = known[prev], b = known[f];
+          out[g] = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, r: a.r + (b.r - a.r) * t, src: 'bridge' };
+        }
+      }
+      prev = f;
+    }
+    faceCache = out;
+  }
+  function lastR(f) {
+    let best = 0.035 * H, bd = 1e9;
+    for (const e of T.track) if (e.ok && Math.abs(e.f - f) < bd) { bd = Math.abs(e.f - f); best = e.hr; }
+    return best;
+  }
+  const faceAt = (f) => (faceCache ? faceCache[clamp(f, 0, N - 1)] : null);
+
+  // Facing (-1 = snout to the left of the screen, +1 = right), as in the screen tool; motion is
+  // measured in the world (both points seen through this frame's camera), so the phone's pan doesn't count.
+  function manualFacing(f) {
+    let v;
+    for (const k of D.dragon) { if (k.f > f) break; if (k.face !== undefined) v = k.face; }
+    return v === -1 || v === 1 ? v : null;
+  }
+  function autoFacing(f) {
+    const p = dragonAt(f);
+    if (!p || !isFinite(p.x)) return 1;
+    const ev = fireAt(f);
+    if (ev) { const a = project(f, aimWorld(ev)); if (isFinite(a.x)) return Math.sign(a.x - p.x) || 1; }
+    const A = dragonWorld(f - 2), B = dragonWorld(f + 2);
+    if (A && B) { const a = project(f, A), b = project(f, B); if (isFinite(a.x) && isFinite(b.x) && Math.abs(b.x - a.x) > 1.5) return Math.sign(b.x - a.x); }
+    const fc = faceAt(f);
+    if (fc) return Math.sign(fc.x - p.x) || 1;
+    return Math.sign(W / 2 - p.x) || 1;
+  }
+  const facingAt = (f) => manualFacing(f) ?? autoFacing(f);
+  const mouthWorld = (f) => { const P = dragonWorld(f); return P && add(add(P, mul(rightH(f), facingAt(f) * 0.5 * DWm())), [0, 0, 0.06 * DWm()]); };
+
+  // ── draft (her beats, in the world) ──────────────────────────
+  function makeDraft() {
+    const s = D.settings, DW = DWm(), reach = FIRE_REACH * DW;
+    const sec = (v) => Math.round(v * FPS);
+    const Z = [0, 0, 1];
+    // where she is: her face on screen at the distance her head size gives (smoothed: median over ±12 frames)
+    const dep = new Array(N).fill(null), G = new Array(N).fill(null);
+    for (let f = 0; f < N; f++) { const fc = faceAt(f); if (fc) dep[f] = F * HEAD_R_M / Math.max(fc.r, 3); }
+    for (let f = 0; f < N; f++) {
+      const fc = faceAt(f);
+      if (!fc) continue;
+      const w = [];
+      for (let g = Math.max(0, f - 12); g <= Math.min(N - 1, f + 12); g++) if (dep[g]) w.push(dep[g]);
+      w.sort((a, b) => a - b);
+      G[f] = unproject(f, fc.x, fc.y, w[w.length >> 1]);
+    }
+    const gDepth = (f) => project(f, G[f]).depth;
+    // her speed across the view (m / frame); distance noise along the view axis is left out
+    const spd = new Array(N).fill(null);
+    for (let f = 2; f < N - 2; f++) {
+      if (!G[f - 2] || !G[f + 2]) continue;
+      const d = sub(G[f + 2], G[f - 2]);
+      spd[f] = Math.hypot(dot(d, rightH(f)), d[2]) / 4;
+    }
+    let appear = -1;
+    for (let f = 0, run = 0; f < N; f++) { run = G[f] ? run + 1 : 0; if (run >= 5) { appear = f - 4; break; } }
+
+    const d0 = sizeToDepth(defaultSize()), dwPx = F * DW / d0;
+    const keys = [], fires = [];
+    // 1. opening breath from outside the frame
+    const fromRight = s.introSide > 0;
+    let pos = unproject(0, fromRight ? W + 0.5 * dwPx + 0.04 * W : -0.5 * dwPx - 0.04 * W, 0.3 * H, d0), t0 = 0;
+    keys.push({ f: 0, P: pos });
+    if (s.introFire > 0) {
+      const fi = sec(s.introFire);
+      fires.push({ f: fi, aim: { x: (fromRight ? 0.65 : 0.35) * W, y: 0.36 * H } });
+      t0 = fi + Math.ceil(fireLenP());
+      keys.push({ f: t0, P: pos });
+    }
+    // 2. fly in and wait by the wall
+    const wait = unproject(D.waitSpot.f || 0, D.waitSpot.x, D.waitSpot.y, sizeToDepth(D.waitSpot.size || defaultSize()));
+    let state = 'approach', still = 0, attackEnd = -1, cooldownEnd = -1, lastKey = t0, attackAim = null;
+    const toward = (tg, k) => { pos = add(pos, mul(sub(tg, pos), k)); };
+    for (let f = t0 + 1; f < N; f++) {
+      const g = G[f];
+      if (state === 'approach' || state === 'wait') {
+        toward(wait, 0.05);
+        if (appear >= 0 && f >= appear) state = 'chase';
+      } else if (state === 'chase') {
+        // 4. each time she stops for a moment: breathe at where she is now
+        const gd = g ? gDepth(f) : 1;
+        still = g && spd[f] !== null && spd[f] < s.stopSpeed * W * gd / F / FPS ? still + 1 : 0;
+        if (g && still >= sec(s.minStop) && f >= cooldownEnd) {
+          const fc = faceAt(f);
+          fires.push({ f, aim: { x: Math.round(fc.x), y: Math.round(fc.y) }, aimDepth: +gd.toFixed(3) });
+          attackAim = g;
+          keys.push({ f, P: pos });
+          state = 'attack'; attackEnd = f + Math.ceil(fireLenP()); still = 0;
+          continue;
+        }
+        if (g) { // 3. chase her, a little to the side and above (the sliders' screen shares, at her distance)
+          const r = rightH(f), side = Math.sign(dot(sub(pos, g), r)) || 1;
+          toward(add(add(g, mul(r, side * s.offsetX * W * gd / F)), mul(Z, s.offsetY * H * gd / F)), s.chase);
+        }
+      } else if (state === 'attack') {
+        // close in so the fire reaches where she was
+        const r = rightH(f), side = Math.sign(dot(sub(pos, attackAim), r)) || 1;
+        const tg = add(add(attackAim, mul(r, side * (0.5 * DW + 0.7 * reach))), mul(Z, -0.06 * DW));
+        toward(tg, f - fires[fires.length - 1].f < clipToPlate(FIRE_WINDUP_END) ? 0.12 : 0.02);
+        if (f >= attackEnd) { state = 'chase'; cooldownEnd = f + sec(s.cooldown); keys.push({ f, P: pos }); lastKey = f; continue; }
+      }
+      if (f - lastKey >= 5) { keys.push({ f, P: pos }); lastKey = f; }
+    }
+    keys.push({ f: N - 1, P: pos });
+    // back to screen keys (what she edits): position and apparent size at each key's frame
+    const m = new Map();
+    for (const k of keys) {
+      const p = project(k.f, k.P);
+      if (!(p.depth > 0.05)) continue;
+      m.set(k.f, { f: k.f, x: Math.round(p.x), y: Math.round(p.y), size: Math.round(F * DW / p.depth) });
+    }
+    return { dragon: [...m.values()].sort(byF), fires };
+  }
+
+  // the screen direction (v1) as the starting point: same spots at the same frames, at the v1 size
+  async function importV1() {
+    const res = await fetch(`/api/direction?plate=${PLATE}`);
+    if (!res.ok) return false;
+    const v1 = await res.json();
+    const size = Math.round((v1.settings?.dragonSize ?? 0.6) * W);
+    D.dragon = v1.dragon.map((k) => ({ ...k, size }));
+    D.fires = v1.fires.map((e) => ({ f: e.f, aim: { ...e.aim } }));
+    D.face = (v1.face || []).map((k) => ({ ...k }));
+    if (v1.waitSpot) D.waitSpot = { f: 0, ...v1.waitSpot, size };
+    D.settings.dragonSize = v1.settings?.dragonSize ?? D.settings.dragonSize;
+    return true;
+  }
+
+  // ── view ─────────────────────────────────────────────────────
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const tl = document.getElementById('timeline'), tctx = tl.getContext('2d');
+  let vs = 1, vx = 0, vy = 0, dpr = 1;
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    const r = cv.getBoundingClientRect();
+    cv.width = r.width * dpr; cv.height = r.height * dpr;
+    const padX = 0.45 * W, padY = 0.12 * H;
+    vs = Math.min(r.width / (W + 2 * padX), r.height / (H + 2 * padY));
+    vx = (r.width - W * vs) / 2; vy = (r.height - H * vs) / 2;
+    const tr = tl.getBoundingClientRect();
+    tl.width = tr.width * dpr; tl.height = tr.height * dpr;
+    draw();
+  }
+  const toView = (p) => ({ x: vx + p.x * vs, y: vy + p.y * vs });
+  const toPlate = (e) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left - vx) / vs, y: (e.clientY - r.top - vy) / vs }; };
+
+  function worldLine(pts) { // a polyline in the world, cut where it goes behind the camera
+    ctx.beginPath();
+    let pen = false;
+    for (const P of pts) {
+      const p = project(frame, P);
+      if (!(p.depth > 0.15) || Math.abs(p.x - CX) > 4 * W || Math.abs(p.y - CY) > 4 * H) { pen = false; continue; }
+      const v = toView(p);
+      if (pen) ctx.lineTo(v.x, v.y); else { ctx.moveTo(v.x, v.y); pen = true; }
+    }
+    ctx.stroke();
+  }
+
+  function draw() {
+    if (!T || !S) return;
+    KW = null;
+    const r = cv.getBoundingClientRect();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, r.width, r.height);
+    ctx.fillStyle = '#0a0b0d'; ctx.fillRect(0, 0, r.width, r.height);
+    const img = frames[frame];
+    if (img && img.complete && img.naturalWidth) ctx.drawImage(img, vx, vy, W * vs, H * vs);
+    else { ctx.fillStyle = '#1a1d23'; ctx.fillRect(vx, vy, W * vs, H * vs); }
+
+    // the world, clipped to the frame
+    ctx.save();
+    ctx.beginPath(); ctx.rect(vx, vy, W * vs, H * vs); ctx.clip();
+    if (show.floor) {
+      const c = cam(frame).C, x0 = Math.round(c[0]), y0 = Math.round(c[1]), R = 12;
+      ctx.strokeStyle = 'rgba(120,200,255,0.22)'; ctx.lineWidth = 1;
+      for (let i = -R; i <= R; i++) {
+        const a = [], b = [];
+        for (let t = -R; t <= R; t += 0.25) { a.push([x0 + i, y0 + t, 0]); b.push([x0 + t, y0 + i, 0]); }
+        worldLine(a); worldLine(b);
+      }
+    }
+    if (show.points) {
+      ctx.fillStyle = 'rgba(120,200,255,0.85)';
+      for (const P of S.points) {
+        const p = project(frame, P);
+        if (!(p.depth > 0.15)) continue;
+        const v = toView(p);
+        ctx.fillRect(v.x - 1.5, v.y - 1.5, 3, 3);
+      }
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1; ctx.strokeRect(vx, vy, W * vs, H * vs);
+    ctx.fillStyle = 'rgba(143,152,167,0.9)'; ctx.font = '12px system-ui'; ctx.textAlign = 'left';
+    ctx.fillText('מחוץ לפריים', 8, 18);
+
+    // wait spot (in the world)
+    const wsP = project(frame, unproject(D.waitSpot.f || 0, D.waitSpot.x, D.waitSpot.y, sizeToDepth(D.waitSpot.size || defaultSize())));
+    if (isFinite(wsP.x)) {
+      const ws = toView(wsP);
+      ctx.strokeStyle = 'rgba(241,207,74,0.6)'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.arc(ws.x, ws.y, 10, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(241,207,74,0.8)'; ctx.fillText('📍 המתנה', ws.x + 12, ws.y + 4);
+    }
+
+    // face
+    const fc = faceAt(frame);
+    if (fc) {
+      const p = toView(fc);
+      ctx.strokeStyle = fc.src === 'track' ? '#5fd068' : fc.src === 'manual' ? '#3fd3b0' : 'rgba(95,208,104,0.5)';
+      ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(fc.r * vs, 6), 0, 7); ctx.stroke();
+    }
+
+    // fire preview
+    const ev = fireAt(frame);
+    if (ev) {
+      const a = project(frame, aimWorld(ev));
+      if (isFinite(a.x)) {
+        const aim = toView(a);
+        ctx.strokeStyle = 'rgba(255,122,47,0.8)'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(aim.x - 9, aim.y); ctx.lineTo(aim.x + 9, aim.y); ctx.moveTo(aim.x, aim.y - 9); ctx.lineTo(aim.x, aim.y + 9); ctx.stroke();
+      }
+      drawFire(ev);
+    }
+
+    // dragon (+ its foot on the floor)
+    const dp = dragonAt(frame);
+    if (dp && isFinite(dp.x)) {
+      if (show.foot && dp.P[2] > 0) {
+        const foot = [dp.P[0], dp.P[1], 0], ring = [];
+        for (let i = 0; i <= 24; i++) { const a = i / 24 * Math.PI * 2; ring.push([foot[0] + Math.cos(a) * 0.25 * DWm(), foot[1] + Math.sin(a) * 0.25 * DWm(), 0]); }
+        ctx.strokeStyle = 'rgba(120,200,255,0.7)'; ctx.lineWidth = 1.5;
+        ctx.setLineDash([3, 4]); worldLine([dp.P, foot]); ctx.setLineDash([]);
+        worldLine(ring);
+      }
+      drawDragon(dp, facingAt(frame), !!keyAt(D.dragon, frame));
+    }
+  }
+
+  function drawFire(ev) {
+    const rel = frame - ev.f, life = clipToPlate(16 * 0.85), b0 = clipToPlate(FIRE_BREATH[0]), b1 = clipToPlate(FIRE_BREATH[1]);
+    const DW = DWm(), reach = FIRE_REACH * DW, UNIT = DW / 2.18, aimW = aimWorld(ev);
+    for (let b = Math.ceil(b0); b < b1; b += 0.5) {
+      const age = (rel - b) / life;
+      if (age < 0 || age > 1) continue;
+      const fb = ev.f + Math.floor(b), m = mouthWorld(fb);
+      if (!m) continue;
+      const r = rightH(fb);
+      const j = Math.sin(b * 12.9898) * 0.16, jz = Math.cos(b * 78.233) * 0.16;
+      const u = norm(add(add(norm(sub(aimW, m)), mul(r, j)), [0, 0, jz]));
+      const P = add(add(m, mul(u, reach * age)), [0, 0, 0.045 * DW * age ** 1.6]);
+      const p = project(frame, P);
+      if (!(p.depth > 0.05)) continue;
+      const v = toView(p), shrink = 1 - Math.min(1, Math.max(0, (age - 0.8) / 0.2));
+      const rad = Math.max(1.5, 0.65 * (0.03 + 0.2 * age ** 0.7) * UNIT * shrink * F / p.depth * vs);
+      ctx.fillStyle = age < 0.25 ? '#fffbe6' : age < 0.55 ? '#ffe45c' : '#ff9a2e';
+      ctx.beginPath(); ctx.arc(v.x, v.y, rad, 0, 7); ctx.fill();
+    }
+  }
+
+  function drawDragon(p, face, isKey) {
+    const c = toView(p), w = p.size * vs, h = w * 0.36;
+    ctx.save();
+    ctx.translate(c.x, c.y); ctx.scale(face, 1);
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = '#c8402f';
+    ctx.beginPath(); ctx.ellipse(-w * 0.05, 0, w * 0.32, h * 0.28, 0, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-w * 0.1, -h * 0.1); ctx.lineTo(-w * 0.35, -h * 1.1); ctx.lineTo(w * 0.15, -h * 0.15); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-w * 0.32, 0); ctx.lineTo(-w * 0.5, h * 0.3); ctx.lineTo(-w * 0.3, h * 0.12); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(w * 0.38, -h * 0.12, w * 0.12, h * 0.16, 0, 0, 7); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = isKey ? '#f1cf4a' : 'rgba(255,255,255,0.6)'; ctx.lineWidth = isKey ? 2.5 : 1;
+    ctx.strokeRect(-w / 2, -h / 2 - h * 0.6, w, h * 1.4);
+    ctx.restore();
+    ctx.fillStyle = isKey ? '#f1cf4a' : '#fff';
+    ctx.beginPath(); ctx.arc(c.x, c.y, isKey ? 5 : 3, 0, 7); ctx.fill();
+  }
+
+  // ── timeline ─────────────────────────────────────────────────
+  const TL_ROWS = { track: 26, face: 42, dragon: 60, fire: 78, cam: 96 };
+  function drawTimeline() {
+    if (!T || !S) return;
+    const r = tl.getBoundingClientRect(), w = r.width, hh = r.height;
+    tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    tctx.clearRect(0, 0, w, hh);
+    tctx.fillStyle = '#14171c'; tctx.fillRect(0, 0, w, hh);
+    const x = (f) => 8 + (f / Math.max(N - 1, 1)) * (w - 16);
+    const fw = Math.max(1, x(1) - x(0));
+    tctx.fillStyle = '#5b6270'; tctx.font = '10px ui-monospace'; tctx.textAlign = 'center';
+    for (let s = 0; s * FPS < N; s++) { tctx.fillRect(x(s * FPS), 0, 1, s % 5 ? 4 : 8); if (s % 5 === 0) tctx.fillText(s + 's', x(s * FPS), 18); }
+    const rows = TL_ROWS;
+    const label = (t, y) => { tctx.fillStyle = '#8f98a7'; tctx.textAlign = 'left'; tctx.fillText(t, 10, y + 4); };
+    for (let f = 0; f < N; f++) {
+      const fc = faceCache[f];
+      if (fc) { tctx.fillStyle = fc.src === 'track' ? '#5fd068' : fc.src === 'manual' ? '#3fd3b0' : 'rgba(95,208,104,0.35)'; tctx.fillRect(x(f), rows.track - 4, fw, 8); }
+      const q = camQuality(f);
+      tctx.fillStyle = q === 'solved' ? 'rgba(95,208,104,0.55)' : q === 'chained' ? 'rgba(241,207,74,0.7)' : 'rgba(255,122,47,0.7)';
+      tctx.fillRect(x(f), rows.cam - 3, fw, 6);
+    }
+    for (const k of D.face) { tctx.fillStyle = '#3fd3b0'; tctx.fillRect(x(k.f) - 1, rows.face - 6, 3, 12); }
+    for (const e of D.fires) {
+      tctx.fillStyle = 'rgba(255,122,47,0.45)'; tctx.fillRect(x(e.f), rows.fire - 6, x(e.f + fireLenP()) - x(e.f), 12);
+      tctx.fillStyle = '#ff7a2f'; tctx.fillRect(x(e.f + clipToPlate(FIRE_BREATH[0])), rows.fire - 6, x(clipToPlate(FIRE_BREATH[1] - FIRE_BREATH[0])) - x(0), 12);
+    }
+    for (let f = 0; f < N; f++) {
+      const v = manualFacing(f);
+      if (v !== null) { tctx.fillStyle = v < 0 ? 'rgba(127,208,255,0.55)' : 'rgba(255,170,90,0.55)'; tctx.fillRect(x(f), rows.dragon + 8, fw, 3); }
+    }
+    tctx.fillStyle = '#f1cf4a';
+    for (const k of D.dragon) { const cx = x(k.f); tctx.beginPath(); tctx.moveTo(cx, rows.dragon - 6); tctx.lineTo(cx + 5, rows.dragon); tctx.lineTo(cx, rows.dragon + 6); tctx.lineTo(cx - 5, rows.dragon); tctx.fill(); }
+    tctx.font = 'bold 11px system-ui'; tctx.textAlign = 'center';
+    for (const k of D.dragon) {
+      if (k.face === undefined) continue;
+      tctx.fillStyle = '#ffffff';
+      tctx.fillText(k.face === -1 ? '◀' : k.face === 1 ? '▶' : 'A', x(k.f), rows.dragon - 9);
+    }
+    tctx.font = '10px ui-monospace';
+    label('face', rows.track); label('fix', rows.face); label('dragon', rows.dragon); label('fire', rows.fire); label('camera', rows.cam);
+    if (selected && LISTS[selected.type]().includes(selected.item)) {
+      const s = selected, y = rows[s.type];
+      tctx.strokeStyle = '#ffffff'; tctx.lineWidth = 2;
+      if (s.type === 'fire') tctx.strokeRect(x(s.item.f) - 1, y - 8, x(s.item.f + fireLenP()) - x(s.item.f) + 2, 16);
+      else { tctx.beginPath(); tctx.arc(x(s.item.f), y, 9, 0, 7); tctx.stroke(); }
+    }
+    tctx.fillStyle = '#fff'; tctx.fillRect(x(frame) - 1, 0, 2, hh);
+  }
+
+  // ── chrome ───────────────────────────────────────────────────
+  const $ = (id) => document.getElementById(id);
+  function chrome() {
+    $('c-frame').textContent = `frame ${frame} / ${N - 1}`;
+    $('c-time').textContent = `${(frame / FPS).toFixed(2)}s`;
+    const q = camQuality(frame);
+    $('c-cam').textContent = q === 'solved' ? 'מצלמה: שוחזרה' : q === 'chained' ? 'מצלמה: בקירוב' : 'מצלמה: משוערת';
+    $('c-cam').className = 'chip ' + (q === 'solved' ? 'ok' : 'warn');
+    const fc = faceAt(frame);
+    $('c-face').textContent = fc ? (fc.src === 'track' ? 'פנים: זוהו' : fc.src === 'manual' ? 'פנים: תיקון ידני' : 'פנים: משוערות') : 'פנים: לא ידוע';
+    $('c-face').className = 'chip ' + (fc ? 'ok' : 'warn');
+    const mf = manualFacing(frame), fa = facingAt(frame);
+    $('c-dir').textContent = `הדרקון פונה ${fa < 0 ? '◀ שמאלה' : 'ימינה ▶'} (${mf !== null ? 'ידני' : 'אוטומטי'})`;
+    $('b-play').textContent = playing ? '⏸ עצור' : '▶ נגן';
+    // the size slider + where the dragon is in the world
+    const dp = dragonAt(frame), k = keyAt(D.dragon, frame);
+    const size = k ? (k.size ?? defaultSize()) : dp && isFinite(dp.x) ? dp.size : null;
+    $('s-size').disabled = !dp && !k;
+    if (size) { $('s-size').value = Math.round(size); $('sv-size').textContent = `${Math.round(size)}px${k ? ' · מפתח' : ''}`; }
+    else $('sv-size').textContent = '—';
+    $('readout').textContent = dp && dp.depth > 0
+      ? `${dp.depth.toFixed(2)} מ' מהמצלמה · ${dp.P[2].toFixed(2)} מ' מעל הרצפה`
+      : 'אין עדיין מפתח לדרקון';
+  }
+  const HINTS = {
+    dragon: 'קליק שם את הדרקון בפריים הזה (יוצר מפתח, באותו גודל שהוא נראה כאן). גרירה מזיזה אותו, גלגלת משנה את המרחק. מותר מחוץ לפריים.',
+    face: 'קליק מתקן איפה הפנים שלה בפריים הזה — כשהזיהוי פספס או טעה.',
+    aim: 'בזמן נשיפה: קליק קובע לאן האש מכוונת (נקבע בעולם, בפריים שבו הנשיפה מתחילה).',
+    wait: 'קליק קובע איפה הדרקון מחכה לה ליד הקיר (בשביל הטיוטה), במרחק של גודל ברירת המחדל.',
+  };
+  function setMode(m) {
+    mode = m;
+    document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+    $('mode-hint').textContent = HINTS[m];
+  }
+  function refresh() { KW = null; buildFace(); draw(); drawTimeline(); chrome(); }
+  function go(f) { frame = clamp(Math.round(f), 0, N - 1); draw(); drawTimeline(); chrome(); preloadAround(frame); }
+
+  // ── saving ───────────────────────────────────────────────────
+  let saveTimer = null;
+  function changed() {
+    D.dragon.sort(byF); D.fires.sort(byF); D.face.sort(byF);
+    if (selected && !LISTS[selected.type]().includes(selected.item)) { selected = null; selectHint(); }
+    refresh();
+    $('c-save').textContent = 'לא נשמר עדיין…'; $('c-save').className = 'chip warn';
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, 600);
+  }
+  async function save() {
+    try {
+      const res = await fetch(`/api/direction?plate=${SAVE_AS}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(D) });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error || res.status);
+      $('c-save').textContent = 'נשמר ✓'; $('c-save').className = 'chip ok';
+      $('file-hint').textContent = 'נשמר ב: Post Production Route/' + j.saved.replaceAll('\\', '/');
+    } catch (err) {
+      $('c-save').textContent = 'שמירה נכשלה — השרת רץ?'; $('c-save').className = 'chip warn';
+    }
+  }
+
+  // ── interaction ──────────────────────────────────────────────
+  // a key at this frame: the one there, or a new one where the path is now (at the size it looks now)
+  function keyHere(x, y) {
+    let k = keyAt(D.dragon, frame);
+    if (k) return k;
+    const dp = dragonAt(frame);
+    const size = dp && isFinite(dp.x) ? Math.round(dp.size) : Math.round(defaultSize());
+    k = { f: frame, x: Math.round(x ?? (dp && isFinite(dp.x) ? dp.x : W / 2)), y: Math.round(y ?? (dp && isFinite(dp.y) ? dp.y : H / 2)), size };
+    D.dragon.push(k);
+    return k;
+  }
+  function setSize(k, size) { k.size = Math.round(clamp(size, 40, 4000)); }
+
+  let drag = null;
+  cv.addEventListener('pointerdown', (e) => {
+    const p = toPlate(e);
+    if (mode === 'dragon') {
+      const k = keyHere(p.x, p.y);
+      k.x = p.x; k.y = p.y;
+      drag = k; cv.setPointerCapture(e.pointerId); changed();
+    } else if (mode === 'face') {
+      const k = keyAt(D.face, frame);
+      if (k) { k.x = p.x; k.y = p.y; } else D.face.push({ f: frame, x: p.x, y: p.y });
+      changed();
+    } else if (mode === 'aim') {
+      const ev = fireAt(frame);
+      if (!ev) { $('mode-hint').textContent = 'אין נשיפה בפריים הזה — קודם "נשיפה מתחילה כאן".'; return; }
+      // the click is in this frame; the aim lives at the breath's first frame, so carry it there through the world
+      const dp = dragonAt(frame), depth = ev.aimDepth || (dp && dp.depth > 0.05 ? dp.depth : sizeToDepth(defaultSize()));
+      const P = unproject(frame, p.x, p.y, depth), q = project(ev.f, P);
+      if (isFinite(q.x)) { ev.aim = { x: Math.round(q.x), y: Math.round(q.y) }; if (ev.aimDepth) ev.aimDepth = +q.depth.toFixed(3); changed(); }
+    } else if (mode === 'wait') {
+      const dp = dragonAt(frame);
+      D.waitSpot = { f: frame, x: Math.round(p.x), y: Math.round(p.y), size: Math.round(dp && isFinite(dp.x) ? dp.size : defaultSize()) };
+      changed();
+    }
+  });
+  cv.addEventListener('pointermove', (e) => { if (!drag) return; const p = toPlate(e); drag.x = p.x; drag.y = p.y; draw(); chrome(); });
+  cv.addEventListener('pointerup', () => { if (drag) { drag.x = Math.round(drag.x); drag.y = Math.round(drag.y); drag = null; changed(); } });
+  cv.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const k = keyHere();
+    setSize(k, (k.size ?? defaultSize()) * Math.pow(1.0015, -e.deltaY));
+    changed();
+  }, { passive: false });
+  $('s-size').addEventListener('input', (e) => { const k = keyHere(); setSize(k, +e.target.value); changed(); });
+
+  let scrubbing = false, keyDrag = null, selected = null;
+  const tlX = (f) => { const r = tl.getBoundingClientRect(); return 8 + (f / Math.max(N - 1, 1)) * (r.width - 16); };
+  const tlFrame = (clientX) => { const r = tl.getBoundingClientRect(); return ((clientX - r.left - 8) / (r.width - 16)) * (N - 1); };
+  const scrubTo = (e) => go(tlFrame(e.clientX));
+  const LISTS = { dragon: () => D.dragon, face: () => D.face, fire: () => D.fires };
+  const KIND_NAME = { dragon: 'מפתח של הדרקון', face: 'תיקון פנים', fire: 'נשיפה' };
+  function hitTest(e) {
+    const r = tl.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const near = (row) => Math.abs(y - TL_ROWS[row]) <= 9;
+    if (near('fire')) {
+      const ev = D.fires.find((v) => x >= tlX(v.f) - 4 && x <= tlX(v.f + fireLenP()));
+      if (ev) return { type: 'fire', item: ev };
+    }
+    for (const type of ['dragon', 'face']) {
+      if (!near(type)) continue;
+      let best = null, bd = 7;
+      for (const k of LISTS[type]()) { const d = Math.abs(tlX(k.f) - x); if (d < bd) { bd = d; best = k; } }
+      if (best) return { type, item: best };
+    }
+    return null;
+  }
+  function freeAt(type, item, f) {
+    if (type === 'fire') return D.fires.every((v) => v === item || f + fireLenP() <= v.f || f >= v.f + fireLenP());
+    return LISTS[type]().every((k) => k === item || k.f !== f);
+  }
+  function selectHint() {
+    $('sel-hint').textContent = selected
+      ? `נבחר: ${KIND_NAME[selected.type]} בפריים ${selected.item.f} (${(selected.item.f / FPS).toFixed(2)}s) — גרירה בציר הזמן מזיזה, Delete מוחק, Esc מבטל בחירה.`
+      : 'קליק על מפתח בציר הזמן בוחר אותו. גרירה מזיזה אותו בזמן, Delete או קליק ימני מוחקים.';
+  }
+  function deleteSelected() {
+    if (!selected) return false;
+    const list = LISTS[selected.type](), i = list.indexOf(selected.item);
+    if (i >= 0) list.splice(i, 1);
+    selected = null; selectHint(); changed();
+    return true;
+  }
+  // a dragon key dragged in time keeps its place in the world: re-read it through the new frame's camera
+  function moveKeyInTime(k, f) {
+    const P = unproject(k.f, k.x, k.y, sizeToDepth(k.size ?? defaultSize())), p = project(f, P);
+    k.f = f;
+    if (isFinite(p.x)) { k.x = Math.round(p.x); k.y = Math.round(p.y); k.size = Math.round(F * DWm() / p.depth); }
+  }
+  tl.addEventListener('pointerdown', (e) => {
+    if (e.button === 2) return;
+    playing = false;
+    tl.setPointerCapture(e.pointerId);
+    const hit = hitTest(e);
+    if (hit) {
+      selected = hit; selectHint();
+      keyDrag = { hit, x0: e.clientX, f0: hit.item.f, moved: false };
+      go(hit.item.f);
+    } else {
+      selected = null; selectHint();
+      scrubbing = true; scrubTo(e);
+    }
+  });
+  tl.addEventListener('pointermove', (e) => {
+    if (keyDrag) {
+      const r = tl.getBoundingClientRect(), perFrame = (r.width - 16) / Math.max(N - 1, 1);
+      if (!keyDrag.moved && Math.abs(e.clientX - keyDrag.x0) < 3) return;
+      keyDrag.moved = true;
+      let f = clamp(Math.round(keyDrag.f0 + (e.clientX - keyDrag.x0) / perFrame), 0, N - 1);
+      const { type, item } = keyDrag.hit;
+      if (!freeAt(type, item, f)) {
+        let found = null;
+        for (let d = 1; d < N && found === null; d++) {
+          if (f + d < N && freeAt(type, item, f + d)) found = f + d;
+          else if (f - d >= 0 && freeAt(type, item, f - d)) found = f - d;
+        }
+        if (found === null) return;
+        f = found;
+      }
+      if (f !== item.f) {
+        if (type === 'dragon') { moveKeyInTime(item, f); D.dragon.sort(byF); KW = null; }
+        else if (type === 'fire') {
+          const P = aimWorld(item), q = project(f, P);
+          item.f = f;
+          if (isFinite(q.x)) item.aim = { x: Math.round(q.x), y: Math.round(q.y) };
+        } else { item.f = f; buildFace(); }
+        selectHint(); go(f);
+      }
+      return;
+    }
+    if (scrubbing) { scrubTo(e); return; }
+    tl.style.cursor = hitTest(e) ? 'ew-resize' : 'pointer';
+  });
+  tl.addEventListener('pointerup', () => {
+    if (keyDrag && keyDrag.moved) changed();
+    keyDrag = null; scrubbing = false;
+  });
+  tl.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const hit = hitTest(e);
+    if (hit) { selected = hit; deleteSelected(); }
+  });
+
+  function addFire() {
+    if (fireAt(frame)) { $('mode-hint').textContent = 'כבר יש נשיפה שמכסה את הפריים הזה.'; return; }
+    const fc = faceAt(frame), dp = dragonAt(frame);
+    let aim = { x: W / 2, y: H / 2 };
+    if (fc) aim = { x: Math.round(fc.x), y: Math.round(fc.y) };
+    else if (dp && isFinite(dp.x)) {
+      const face = manualFacing(frame) ?? (Math.sign(W / 2 - dp.x) || 1);
+      aim = { x: Math.round(clamp(dp.x + face * (0.5 + FIRE_REACH) * dp.size, 0.1 * W, 0.9 * W)), y: Math.round(clamp(dp.y, 0.1 * H, 0.9 * H)) };
+    }
+    D.fires.push({ f: frame, aim });
+    changed();
+  }
+  function setFacing(v) { const k = keyHere(); k.face = v; changed(); }
+  const delKey = (list) => { const i = list.findIndex((k) => k.f === frame); if (i >= 0) { list.splice(i, 1); changed(); } };
+  $('b-fire').onclick = addFire;
+  $('b-face-left').onclick = () => setFacing(-1);
+  $('b-face-right').onclick = () => setFacing(1);
+  $('b-face-auto').onclick = () => setFacing('auto');
+  $('b-del-dragon').onclick = () => delKey(D.dragon);
+  $('b-del-face').onclick = () => delKey(D.face);
+  $('b-del-fire').onclick = () => { const ev = fireAt(frame); if (ev) { D.fires.splice(D.fires.indexOf(ev), 1); changed(); } };
+  document.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+  for (const [id, k] of [['t-floor', 'floor'], ['t-points', 'points'], ['t-foot', 'foot']]) $(id).onchange = (e) => { show[k] = e.target.checked; draw(); };
+
+  const snapshot = () => ({ dragon: JSON.parse(JSON.stringify(D.dragon)), fires: JSON.parse(JSON.stringify(D.fires)), face: JSON.parse(JSON.stringify(D.face)) });
+  $('b-draft').onclick = () => { undoStack = snapshot(); Object.assign(D, makeDraft()); changed(); };
+  $('b-import').onclick = async () => { undoStack = snapshot(); if (await importV1()) changed(); else $('file-hint').textContent = 'לא נמצא בימוי v1 לפלייט הזה.'; };
+  $('b-undo').onclick = () => { if (!undoStack) return; Object.assign(D, undoStack); undoStack = null; changed(); };
+
+  $('b-start').onclick = () => go(0);
+  $('b-prev').onclick = () => go(frame - 1);
+  $('b-next').onclick = () => go(frame + 1);
+  $('b-play').onclick = () => { playing = !playing; last = performance.now(); chrome(); };
+  $('b-speed').onclick = () => { speed = speed === 1 ? 0.5 : speed === 0.5 ? 0.25 : 1; $('b-speed').textContent = speed + '×'; };
+
+  function jumpKey(dir) {
+    const fs = [...new Set([...D.dragon.map((k) => k.f), ...D.fires.map((e) => e.f), ...D.face.map((k) => k.f)])].sort((a, b) => a - b);
+    const t = dir > 0 ? fs.find((f) => f > frame) : [...fs].reverse().find((f) => f < frame);
+    if (t !== undefined) go(t);
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
+    if (e.code === 'Space') { e.preventDefault(); $('b-play').onclick(); }
+    else if (e.key === 'ArrowRight') go(frame + (e.shiftKey ? 10 : 1));
+    else if (e.key === 'ArrowLeft') go(frame - (e.shiftKey ? 10 : 1));
+    else if (e.key === ']') jumpKey(1);
+    else if (e.key === '[') jumpKey(-1);
+    else if (e.key === 'f' || e.key === 'F') addFire();
+    else if (e.key === 'q' || e.key === 'Q') setFacing(-1);
+    else if (e.key === 'e' || e.key === 'E') setFacing(1);
+    else if (e.key === 'r' || e.key === 'R') setFacing('auto');
+    else if (e.key === '+' || e.key === '=') { const k = keyHere(); setSize(k, (k.size ?? defaultSize()) * 1.06); changed(); }
+    else if (e.key === '-' || e.key === '_') { const k = keyHere(); setSize(k, (k.size ?? defaultSize()) / 1.06); changed(); }
+    else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); if (!deleteSelected()) delKey(D.dragon); }
+    else if (e.key === 'Escape') { selected = null; selectHint(); drawTimeline(); }
+    else if ('1234'.includes(e.key)) setMode(['dragon', 'face', 'aim', 'wait'][+e.key - 1]);
+  });
+
+  let last = performance.now(), acc = 0;
+  function loop(now) {
+    requestAnimationFrame(loop);
+    const dt = Math.min((now - last) / 1000, 0.1); last = now;
+    if (!playing || !T) return;
+    acc += dt * FPS * speed;
+    if (acc < 1) return;
+    const step = Math.floor(acc); acc -= step;
+    const next = frame + step;
+    if (next >= N) { playing = false; go(N - 1); return; }
+    if (frames[next] && !frames[next].complete) { acc = 0; return; }
+    go(next);
+  }
+
+  // ── loading ──────────────────────────────────────────────────
+  function preloadAround(f) {
+    for (let g = f; g < Math.min(N, f + 60); g++) if (!frames[g]) { const im = new Image(); im.src = `${T.proxy.dir}/${String(g).padStart(6, '0')}.jpg`; frames[g] = im; }
+  }
+  function sliders(id, list) {
+    $(id).innerHTML = list.map((s) => `
+      <div class="slider"><label for="s-${s.k}">${s.label}</label><span class="val" id="sv-${s.k}">${D.settings[s.k]}</span>
+      <input type="range" id="s-${s.k}" min="${s.min}" max="${s.max}" step="${s.step}" value="${D.settings[s.k]}"></div>`).join('');
+    list.forEach((s) => $(`s-${s.k}`).addEventListener('input', (e) => { D.settings[s.k] = parseFloat(e.target.value); $(`sv-${s.k}`).textContent = D.settings[s.k]; changed(); }));
+  }
+
+  async function init() {
+    T = await (await fetch(`../tracking/${PLATE}.json`)).json();
+    const sres = await fetch(`../solve/${PLATE}_world.json`);
+    if (!sres.ok) throw new Error('אין שחזור מצלמה (solve/' + PLATE + '_world.json)');
+    S = await sres.json();
+    FPS = Math.round(T.fps); N = T.frames; W = T.width; H = T.height;
+    F = S.focal_px; [CX, CY] = S.principal_px;
+    $('c-plate').textContent = `${PLATE} · ${W}×${H} · ${FPS}fps · ${N} frames · f ${Math.round(F)}px`;
+    const res = await fetch(`/api/direction?plate=${SAVE_AS}`);
+    D = defaults();
+    if (res.ok) {
+      const saved = await res.json();
+      Object.assign(D, saved);
+      D.settings = { ...defaults().settings, ...(saved.settings || {}) };
+      $('c-save').textContent = 'נטען ✓'; $('c-save').className = 'chip ok';
+    } else {
+      const ok = await importV1();
+      $('c-save').textContent = ok ? 'יובא מ-v1' : 'חדש — עוד לא נשמר';
+      $('c-save').className = 'chip warn';
+      if (ok) setTimeout(save, 0);   // the Blender build reads the saved file
+    }
+    sliders('world-sliders', WORLD); sliders('draft-sliders', DRAFT); setMode('dragon'); selectHint();
+    for (let g = 0; g < N; g++) { const im = new Image(); im.onload = () => { if (g === frame) draw(); }; im.src = `${T.proxy.dir}/${String(g).padStart(6, '0')}.jpg`; frames[g] = im; }
+    buildFace(); resize(); go(0);
+    requestAnimationFrame(loop);
+    window.__director = { get D() { return D; }, project, unproject, dragonAt, go, makeDraft };
+  }
+  window.addEventListener('resize', resize);
+  init().catch((err) => { $('c-save').textContent = 'טעינה נכשלה: ' + err.message; $('c-save').className = 'chip warn'; });
+})();
+</script>
+</body>
+</html>
