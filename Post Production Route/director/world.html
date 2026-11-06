@@ -112,7 +112,7 @@
     <div id="draft-sliders"></div>
     <div class="row">
       <button id="b-draft" class="primary">צור טיוטה</button>
-      <button id="b-undo">בטל</button>
+      <button id="b-undo">בטל פעולה אחרונה <kbd>Ctrl+Z</kbd></button>
     </div>
     <div class="row">
       <button id="b-import">ייבא מחדש מהבימוי של v1</button>
@@ -129,7 +129,9 @@
     </div>
 
     <h2>קיצורים</h2>
-    <p class="hint"><kbd>רווח</kbd> נגן/עצור · <kbd>←</kbd><kbd>→</kbd> פריים · <kbd>Shift</kbd>+חץ 10 · <kbd>[</kbd><kbd>]</kbd> מפתח קודם/הבא · <kbd>Delete</kbd> מחק מסומן · <kbd>Esc</kbd> בטל בחירה · קליק ימני על מפתח בציר הזמן מוחק</p>
+    <p class="hint"><kbd>רווח</kbd> נגן/עצור · <kbd>←</kbd><kbd>→</kbd> פריים · <kbd>Shift</kbd>+חץ 10 · <kbd>[</kbd><kbd>]</kbd> מפתח קודם/הבא · <kbd>Delete</kbd> מחק מסומנים · <kbd>Esc</kbd> בטל בחירה · קליק ימני על מפתח בציר הזמן מוחק</p>
+    <p class="hint"><b>בחירה:</b> <kbd>Shift</kbd>+קליק על מפתח מוסיף/מוריד אותו · <kbd>Shift</kbd>+גרירה על מקום ריק בציר הזמן בוחרת טווח · <kbd>Ctrl</kbd>+<kbd>A</kbd> הכל · גרירה של מפתח מסומן מזיזה את כל הבחירה יחד.</p>
+    <p class="hint"><b>העתקה:</b> <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>X</kbd> · <kbd>Ctrl</kbd>+<kbd>V</kbd> מדביק בפריים הנוכחי, הדרקון באותו מקום <b>בעולם</b> · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> — באותו מקום <b>על המסך</b> · <kbd>Ctrl</kbd>+<kbd>Z</kbd> מבטל את הפעולה האחרונה.</p>
     <p class="hint" id="file-hint"></p>
   </aside>
 </main>
@@ -592,11 +594,16 @@
     }
     tctx.font = '10px ui-monospace';
     label('face', rows.track); label('fix', rows.face); label('dragon', rows.dragon); label('fire', rows.fire); label('camera', rows.cam);
-    if (selected && LISTS[selected.type]().includes(selected.item)) {
-      const s = selected, y = rows[s.type];
-      tctx.strokeStyle = '#ffffff'; tctx.lineWidth = 2;
+    tctx.strokeStyle = '#ffffff'; tctx.lineWidth = 2;
+    for (const s of sel) {
+      const y = rows[s.type];
       if (s.type === 'fire') tctx.strokeRect(x(s.item.f) - 1, y - 8, x(s.item.f + fireLenP()) - x(s.item.f) + 2, 16);
       else { tctx.beginPath(); tctx.arc(x(s.item.f), y, 9, 0, 7); tctx.stroke(); }
+    }
+    if (band) { // Shift+drag on empty timeline: the frames it will select
+      const a = x(Math.min(band.f0, band.f1)), b = x(Math.max(band.f0, band.f1));
+      tctx.fillStyle = 'rgba(255,255,255,0.12)'; tctx.fillRect(a, 0, b - a, hh);
+      tctx.strokeStyle = 'rgba(255,255,255,0.6)'; tctx.lineWidth = 1; tctx.strokeRect(a, 0.5, b - a, hh - 1);
     }
     tctx.fillStyle = '#fff'; tctx.fillRect(x(frame) - 1, 0, 2, hh);
   }
@@ -643,7 +650,9 @@
   let saveTimer = null;
   function changed() {
     D.dragon.sort(byF); D.fires.sort(byF); D.face.sort(byF);
-    if (selected && !LISTS[selected.type]().includes(selected.item)) { selected = null; selectHint(); }
+    const kept = sel.filter((s) => LISTS[s.type]().includes(s.item));
+    if (kept.length !== sel.length) { sel = kept; }
+    selectHint();
     refresh();
     $('c-save').textContent = 'לא נשמר עדיין…'; $('c-save').className = 'chip warn';
     clearTimeout(saveTimer);
@@ -708,7 +717,9 @@
   }, { passive: false });
   $('s-size').addEventListener('input', (e) => { const k = keyHere(); setSize(k, +e.target.value); changed(); });
 
-  let scrubbing = false, keyDrag = null, selected = null;
+  let scrubbing = false, keyDrag = null, band = null;
+  let sel = [];        // selected keys: [{type, item}] — click selects one, Shift+click adds / removes
+  let clip = null;     // copied keys (Ctrl+C / Ctrl+X), pasted at the playhead with Ctrl+V
   const tlX = (f) => { const r = tl.getBoundingClientRect(); return 8 + (f / Math.max(N - 1, 1)) * (r.width - 16); };
   const tlFrame = (clientX) => { const r = tl.getBoundingClientRect(); return ((clientX - r.left - 8) / (r.width - 16)) * (N - 1); };
   const scrubTo = (e) => go(tlFrame(e.clientX));
@@ -733,16 +744,24 @@
     if (type === 'fire') return D.fires.every((v) => v === item || f + fireLenP() <= v.f || f >= v.f + fireLenP());
     return LISTS[type]().every((k) => k === item || k.f !== f);
   }
+  const isSel = (item) => sel.some((s) => s.item === item);
   function selectHint() {
-    $('sel-hint').textContent = selected
-      ? `נבחר: ${KIND_NAME[selected.type]} בפריים ${selected.item.f} (${(selected.item.f / FPS).toFixed(2)}s) — גרירה בציר הזמן מזיזה, Delete מוחק, Esc מבטל בחירה.`
-      : 'קליק על מפתח בציר הזמן בוחר אותו. גרירה מזיזה אותו בזמן, Delete או קליק ימני מוחקים.';
+    if (!sel.length) {
+      $('sel-hint').textContent = 'קליק על מפתח בציר הזמן בוחר אותו; Shift+קליק מוסיף/מוריד, Shift+גרירה על מקום ריק בוחרת טווח. גרירה מזיזה בזמן, Delete או קליק ימני מוחקים.';
+      return;
+    }
+    const fs = sel.map((s) => s.item.f), a = Math.min(...fs), b = Math.max(...fs);
+    $('sel-hint').textContent = (sel.length === 1
+      ? `נבחר: ${KIND_NAME[sel[0].type]} בפריים ${a} (${(a / FPS).toFixed(2)}s)`
+      : `נבחרו ${sel.length} מפתחות, פריימים ${a}–${b}`)
+      + ' — גרירה מזיזה, Ctrl+C / Ctrl+X מעתיקים, Delete מוחק, Esc מבטל בחירה.'
+      + (clip ? ` · בלוח: ${clip.items.length} — Ctrl+V מדביק בפריים הנוכחי.` : '');
   }
   function deleteSelected() {
-    if (!selected) return false;
-    const list = LISTS[selected.type](), i = list.indexOf(selected.item);
-    if (i >= 0) list.splice(i, 1);
-    selected = null; selectHint(); changed();
+    if (!sel.length) return false;
+    undoStack = snapshot();
+    for (const s of sel) { const list = LISTS[s.type](), i = list.indexOf(s.item); if (i >= 0) list.splice(i, 1); }
+    sel = []; changed();
     return true;
   }
   // a dragon key dragged in time keeps its place in the world: re-read it through the new frame's camera
@@ -751,17 +770,61 @@
     k.f = f;
     if (isFinite(p.x)) { k.x = Math.round(p.x); k.y = Math.round(p.y); k.size = Math.round(F * DWm() / p.depth); }
   }
+  // Move every selected key by d frames from where the drag started (each key's start state is in keyDrag.orig).
+  // A group move that would land a key on an unselected one (or overlap a breath) is refused; a single
+  // key instead snaps to the nearest free frame, so it can be dragged past its neighbours.
+  function moveSelection(d) {
+    const fs = keyDrag.orig.map((o) => o.from.f);
+    d = clamp(d, -Math.min(...fs), N - 1 - Math.max(...fs));
+    const fits = (o, f) => o.type === 'fire'
+      ? D.fires.every((v) => isSel(v) || f + fireLenP() <= v.f || f >= v.f + fireLenP())
+      : LISTS[o.type]().every((k) => isSel(k) || k.f !== f);
+    if (keyDrag.orig.length === 1 && !fits(keyDrag.orig[0], fs[0] + d)) {
+      const o = keyDrag.orig[0];
+      let found = null;
+      for (let s = 1; s < N && found === null; s++) {
+        if (fs[0] + d + s < N && fits(o, fs[0] + d + s)) found = d + s;
+        else if (fs[0] + d - s >= 0 && fits(o, fs[0] + d - s)) found = d - s;
+      }
+      if (found === null) return false;
+      d = found;
+    } else if (!keyDrag.orig.every((o) => fits(o, o.from.f + d))) return false;
+    if (d === keyDrag.d) return false;
+    keyDrag.d = d;
+    for (const o of keyDrag.orig) {
+      Object.assign(o.item, JSON.parse(JSON.stringify(o.from)));
+      const f = o.from.f + d;
+      if (o.type === 'dragon') moveKeyInTime(o.item, f);
+      else if (o.type === 'fire') {
+        const q = project(f, o.aimW);
+        o.item.f = f;
+        if (isFinite(q.x)) o.item.aim = { x: Math.round(q.x), y: Math.round(q.y) };
+      } else o.item.f = f;
+    }
+    D.dragon.sort(byF); D.fires.sort(byF); D.face.sort(byF); KW = null; buildFace();
+    return true;
+  }
   tl.addEventListener('pointerdown', (e) => {
     if (e.button === 2) return;
     playing = false;
     tl.setPointerCapture(e.pointerId);
     const hit = hitTest(e);
     if (hit) {
-      selected = hit; selectHint();
-      keyDrag = { hit, x0: e.clientX, f0: hit.item.f, moved: false };
+      if (e.shiftKey && isSel(hit.item)) { sel = sel.filter((s) => s.item !== hit.item); selectHint(); drawTimeline(); return; }
+      if (e.shiftKey) sel.push(hit);
+      else if (!isSel(hit.item)) sel = [hit];
+      selectHint();
+      keyDrag = {
+        x0: e.clientX, moved: false, d: 0, lead: hit.item, undo: snapshot(),
+        orig: sel.map((s) => ({ ...s, from: JSON.parse(JSON.stringify(s.item)), aimW: s.type === 'fire' ? aimWorld(s.item) : null })),
+      };
       go(hit.item.f);
+    } else if (e.shiftKey) {
+      const f = clamp(Math.round(tlFrame(e.clientX)), 0, N - 1);
+      band = { f0: f, f1: f };
+      drawTimeline();
     } else {
-      selected = null; selectHint();
+      sel = []; selectHint();
       scrubbing = true; scrubTo(e);
     }
   });
@@ -770,40 +833,76 @@
       const r = tl.getBoundingClientRect(), perFrame = (r.width - 16) / Math.max(N - 1, 1);
       if (!keyDrag.moved && Math.abs(e.clientX - keyDrag.x0) < 3) return;
       keyDrag.moved = true;
-      let f = clamp(Math.round(keyDrag.f0 + (e.clientX - keyDrag.x0) / perFrame), 0, N - 1);
-      const { type, item } = keyDrag.hit;
-      if (!freeAt(type, item, f)) {
-        let found = null;
-        for (let d = 1; d < N && found === null; d++) {
-          if (f + d < N && freeAt(type, item, f + d)) found = f + d;
-          else if (f - d >= 0 && freeAt(type, item, f - d)) found = f - d;
-        }
-        if (found === null) return;
-        f = found;
-      }
-      if (f !== item.f) {
-        if (type === 'dragon') { moveKeyInTime(item, f); D.dragon.sort(byF); KW = null; }
-        else if (type === 'fire') {
-          const P = aimWorld(item), q = project(f, P);
-          item.f = f;
-          if (isFinite(q.x)) item.aim = { x: Math.round(q.x), y: Math.round(q.y) };
-        } else { item.f = f; buildFace(); }
-        selectHint(); go(f);
-      }
+      if (moveSelection(Math.round((e.clientX - keyDrag.x0) / perFrame))) { selectHint(); go(keyDrag.lead.f); }
       return;
     }
+    if (band) { band.f1 = clamp(Math.round(tlFrame(e.clientX)), 0, N - 1); drawTimeline(); return; }
     if (scrubbing) { scrubTo(e); return; }
     tl.style.cursor = hitTest(e) ? 'ew-resize' : 'pointer';
   });
   tl.addEventListener('pointerup', () => {
-    if (keyDrag && keyDrag.moved) changed();
+    if (keyDrag && keyDrag.moved) { undoStack = keyDrag.undo; changed(); }
+    if (band) { // add every key that starts inside the band (all rows)
+      const a = Math.min(band.f0, band.f1), b = Math.max(band.f0, band.f1);
+      for (const type of ['dragon', 'fire', 'face'])
+        for (const item of LISTS[type]()) if (item.f >= a && item.f <= b && !isSel(item)) sel.push({ type, item });
+      band = null; selectHint(); drawTimeline();
+    }
     keyDrag = null; scrubbing = false;
   });
   tl.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     const hit = hitTest(e);
-    if (hit) { selected = hit; deleteSelected(); }
+    if (!hit) return;
+    if (!isSel(hit.item)) sel = [hit];   // right-click on a selected key deletes the whole selection
+    deleteSelected();
   });
+
+  // ── copy / paste ─────────────────────────────────────────────
+  // Copied keys keep their timing relative to the earliest one, which lands on the playhead.
+  // Ctrl+V: the dragon goes to the same place in the world (and a breath aims at the same world spot);
+  // Ctrl+Shift+V: the same place on the screen. Face fixes are always screen positions.
+  function copySelection() {
+    let items = sel;
+    if (!items.length) { const k = keyAt(D.dragon, frame); if (k) items = [{ type: 'dragon', item: k }]; }
+    if (!items.length) { $('sel-hint').textContent = 'אין מה להעתיק — בחרי מפתחות בציר הזמן (או עמדי על מפתח של הדרקון).'; return false; }
+    const f0 = Math.min(...items.map((s) => s.item.f));
+    clip = {
+      items: items.map((s) => ({
+        type: s.type, df: s.item.f - f0, data: JSON.parse(JSON.stringify(s.item)),
+        P: s.type === 'dragon' ? unproject(s.item.f, s.item.x, s.item.y, sizeToDepth(s.item.size ?? defaultSize()))
+          : s.type === 'fire' ? aimWorld(s.item) : null,
+      })),
+    };
+    selectHint();
+    return true;
+  }
+  function paste(sameScreen) {
+    if (!clip) { $('sel-hint').textContent = 'הלוח ריק — קודם Ctrl+C על מפתחות.'; return; }
+    undoStack = snapshot();
+    const pasted = [], skipped = [];
+    for (const c of clip.items) {
+      const f = frame + c.df;
+      if (f < 0 || f >= N) { skipped.push(f); continue; }
+      const item = JSON.parse(JSON.stringify(c.data));
+      item.f = f;
+      if (c.type === 'dragon' && !sameScreen) {
+        const p = project(f, c.P);
+        if (isFinite(p.x)) { item.x = Math.round(p.x); item.y = Math.round(p.y); item.size = Math.round(F * DWm() / p.depth); }
+      }
+      if (c.type === 'fire') {
+        if (!sameScreen) { const q = project(f, c.P); if (isFinite(q.x)) item.aim = { x: Math.round(q.x), y: Math.round(q.y) }; }
+        if (D.fires.some((v) => !pasted.some((s) => s.item === v) && f < v.f + fireLenP() && v.f < f + fireLenP())) { skipped.push(f); continue; }
+      }
+      const list = LISTS[c.type](), old = c.type === 'fire' ? -1 : list.findIndex((k) => k.f === f);
+      if (old >= 0) list.splice(old, 1);         // a key already on that frame is replaced
+      list.push(item);
+      pasted.push({ type: c.type, item });
+    }
+    sel = pasted;
+    changed();
+    if (skipped.length) $('sel-hint').textContent += ` (${skipped.length} לא הודבקו: מחוץ לטווח או על נשיפה קיימת)`;
+  }
 
   function addFire() {
     if (fireAt(frame)) { $('mode-hint').textContent = 'כבר יש נשיפה שמכסה את הפריים הזה.'; return; }
@@ -845,21 +944,32 @@
     const t = dir > 0 ? fs.find((f) => f > frame) : [...fs].reverse().find((f) => f < frame);
     if (t !== undefined) go(t);
   }
+  // a letter shortcut by its physical key, its English letter or the Hebrew letter on the same key
+  const HEB = { a: 'ש', c: 'ב', e: 'ק', f: 'כ', q: '/', r: 'ר', v: 'ה', x: 'ס', z: 'ז' };
+  const keyIs = (e, l) => e.code === 'Key' + l.toUpperCase() || e.key.toLowerCase() === l || e.key === HEB[l];
   window.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
-    if (e.code === 'Space') { e.preventDefault(); $('b-play').onclick(); }
+    if (e.ctrlKey || e.metaKey) {
+      if (keyIs(e, 'c')) { e.preventDefault(); copySelection(); }
+      else if (keyIs(e, 'x')) { e.preventDefault(); if (copySelection()) { if (!sel.length) sel = [{ type: 'dragon', item: keyAt(D.dragon, frame) }]; deleteSelected(); } }
+      else if (keyIs(e, 'v')) { e.preventDefault(); paste(e.shiftKey); }
+      else if (keyIs(e, 'a')) { e.preventDefault(); sel = ['dragon', 'fire', 'face'].flatMap((type) => LISTS[type]().map((item) => ({ type, item }))); selectHint(); drawTimeline(); }
+      else if (keyIs(e, 'z')) { e.preventDefault(); $('b-undo').onclick(); }
+      return;
+    }
+    if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); $('b-play').onclick(); }
     else if (e.key === 'ArrowRight') go(frame + (e.shiftKey ? 10 : 1));
     else if (e.key === 'ArrowLeft') go(frame - (e.shiftKey ? 10 : 1));
-    else if (e.key === ']') jumpKey(1);
-    else if (e.key === '[') jumpKey(-1);
-    else if (e.key === 'f' || e.key === 'F') addFire();
-    else if (e.key === 'q' || e.key === 'Q') setFacing(-1);
-    else if (e.key === 'e' || e.key === 'E') setFacing(1);
-    else if (e.key === 'r' || e.key === 'R') setFacing('auto');
+    else if (e.code === 'BracketRight' || e.key === ']') jumpKey(1);
+    else if (e.code === 'BracketLeft' || e.key === '[') jumpKey(-1);
+    else if (keyIs(e, 'f')) addFire();
+    else if (keyIs(e, 'q')) setFacing(-1);
+    else if (keyIs(e, 'e')) setFacing(1);
+    else if (keyIs(e, 'r')) setFacing('auto');
     else if (e.key === '+' || e.key === '=') { const k = keyHere(); setSize(k, (k.size ?? defaultSize()) * 1.06); changed(); }
     else if (e.key === '-' || e.key === '_') { const k = keyHere(); setSize(k, (k.size ?? defaultSize()) / 1.06); changed(); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); if (!deleteSelected()) delKey(D.dragon); }
-    else if (e.key === 'Escape') { selected = null; selectHint(); drawTimeline(); }
+    else if (e.key === 'Escape') { sel = []; selectHint(); drawTimeline(); }
     else if ('1234'.includes(e.key)) setMode(['dragon', 'face', 'aim', 'wait'][+e.key - 1]);
   });
 
