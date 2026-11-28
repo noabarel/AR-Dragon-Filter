@@ -99,18 +99,20 @@ any attack  →  אין פנים > 400ms                     →  [WANDER] סב�
 
 **מקומית:** שרת סטטי בתיקיית הפרויקט (`npx serve -l 5173 .`) ואז `http://localhost:5173/?debug=1`.
 
-**בטלפון:** גוררים תיקיית deploy שלמה (למשל `netify Deploy v3 - circling`) ל-netlify.com/drop — **את כל התיקייה**, לא רק את `index.html`, אחרת המודל לא ייטען. פותחים את הכתובת ב-Safari ובוחרים מצלמה. `?cam=front` / `?cam=back` מדלגים על מסך הבחירה.
+**בטלפון:** גוררים ל-netlify.com/drop תיקייה שיש בה `index.html` ו-`3DAssets/` — **את כל התיקייה**, לא רק את `index.html`, אחרת המודל לא ייטען. לא לגרור את תיקיית הפרויקט כולה: יש בה מדיה כבדה שלא בגיט. פותחים את הכתובת ב-Safari ובוחרים מצלמה. `?cam=front` / `?cam=back` מדלגים על מסך הבחירה.
 
 **לא יעבוד מ-file:// מקומי** — getUserMedia דורש HTTPS (או localhost).
 
-### תיקיות deploy (גרסאות)
+### גרסאות
 
-כל גרסה שנבדקה נשמרת כתיקייה נפרדת ולא נוגעים בה אחר כך:
-- `netify Deploy` — v1
-- `netify Deploy v2 - camera picker` — בחירת מצלמה + נגיעה לפאנל
-- `netify Deploy v3 - circling` — ההתנהגות החדשה
-- `netify Deploy v3.1 - rotation ease` — ברירות מחדל מכוונות + סיבוב הדרגתי לתנוחת היעד
-- `netify Deploy v4 - blender fire` — האש של האנימטור
+כל גרסה היא commit בגיט עם תגית. התיקיות הישנות (`netify Deploy…`) כבר לא בשימוש.
+- `filter-v1` — הגרסה הראשונה
+- `filter-v2` — בחירת מצלמה + נגיעה לפאנל
+- `filter-v3` — ההתנהגות החדשה (circling)
+- `filter-v3.1` — ברירות מחדל מכוונות + סיבוב הדרגתי לתנוחת היעד
+- `filter-v4` — האש של האנימטור
+
+גרסאות מסלול הפוסט מתויגות `post-v1` … `post-v5.2`, והתיאור שלהן ב-`Post Production Route/VERSIONS.md`.
 
 ---
 
