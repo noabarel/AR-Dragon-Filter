@@ -193,9 +193,42 @@ In some cases, while the dragon is "parked" at a point, its yaw was seen flippin
 - **Already stabilized in v3.1:** the two most obvious sources. The motion direction is now velocity plus the desired direction, and the head side is measured from the target point.
 - That fix hasn't been verified against the reported case yet.
 
-### Duplicate getUserMedia
+### Frame rate on the shooting phone (in progress, v6)
 
-The code opens a stream with `getUserMedia`, and then camera_utils' `Camera` opens its own stream on the same `<video>`. It works, but it's redundant. `Camera` could be replaced with a `requestVideoFrameCallback` loop that calls `pose.send`.
+The shooting phone is an iPhone 11. A screen recording of v4 there showed about 32 fps, with freezes of 70–170 ms. The main suspect is MediaPipe Pose: it ran the full model on a 1280×720 picture, on every camera frame, on the same thread as rendering.
+
+- **Debug panel → "ביצועים":**
+  - **Readout:** render fps, freezes over 50 ms, pose rate and duration, CPU time per frame, and pixel count.
+  - **Settings:** `DPR`, `ANTIALIAS`, `POSE_MODEL`, `POSE_HZ`, `POSE_INPUT` and `EXTENTS_EVERY`.
+  - **Storage:** the settings live in the `PERF` object, saved in `localStorage` under `dragon-perf`, so a home-screen launch keeps them. The defaults reproduce v5.
+- **Pose detection now runs in our own loop:** a `requestVideoFrameCallback` loop on the single `getUserMedia` stream.
+  - camera_utils' `Camera` used to open a second stream; it's been removed.
+  - Detection is throttled to `POSE_HZ`, never runs twice at once, and can be fed a downscaled copy (`POSE_INPUT`).
+- **Next:** read the numbers on the iPhone 11, then set the defaults for v6.
+- **Desktop baseline:** about 21 ms per detection, and about 16 ms with `POSE_INPUT` 320. The lite and full models perform the same on desktop.
+- **iPad (2026-11-28):**
+  - **Defaults:** 48–50 fps, 0 freezes, pose 21/s at 24 ms, CPU 0.5 ms per frame.
+  - **`POSE_INPUT` 320 + `POSE_HZ` 15 was *worse*:** 45 fps, with pose taking 30 ms. The 2D-canvas downscale costs more than it saves there.
+  - **Pose isn't clearly the limit:** fewer detections didn't raise the frame rate. Next test is `POSE_HZ` off (which separates rendering from pose), then `DPR` 1 / `ANTIALIAS` off.
+  - **Pixel density:** both the iPad and the iPhone 11 are 2× screens, so the "cap DPR at 2" advice changes nothing on them.
+  - **`POSE_HZ` off → a steady 60 fps (worst gap 19 ms).** So pose detection on the main thread is the cause. `DPR` 1 / `ANTIALIAS` off only reached 55–56.
+- **Fix in test: `POSE_ENGINE` = `'worker'`** — a big button at the top of the debug panel, remembered like the other `PERF` settings.
+  - **What it runs:** `pose-worker.js`, a classic worker running `@mediapipe/tasks-vision` 0.10.21 PoseLandmarker (lite or full per `POSE_MODEL`, CPU delegate, VIDEO mode).
+  - **What goes over and back:** frames are sent as `createImageBitmap(video)`, and `POSE_INPUT` uses its resize options. The 33 landmarks come back with per-point visibility into the same `handleResults()`.
+  - **Loading quirk:** the CDN serves `vision_bundle.cjs` as `application/node`, which `importScripts` refuses. So the worker fetches it with a sync XHR and evaluates it with a stand-in `exports`.
+  - **Fallback:** if the worker fails, the main engine takes over and the error shows under the button.
+  - **Smoothing:** tasks-vision has no `smoothLandmarks`; `TRACK_SMOOTH` still smooths the head and body.
+  - **Desktop numbers:** about 25–30 ms per detection in the worker.
+  - **First phone result (2026-11-28):** an old Android phone went from 11 fps on the main engine to 83 fps on the worker.
+  - **iPhone 11 (Michal), first try:** the worker failed with "Can't find variable: document" and fell back to the main engine.
+    - **Readings on the main engine:** pose 16–18/s at about 48 ms, with 47–87 freezes per 5 s, so about 16 fps.
+    - **Cause:** tasks-vision's `Oo()` decides by user agent whether OffscreenCanvas is usable. For iOS browsers other than Safari (e.g. Chrome: "CriOS", no "Version/NN") it falls back to `document.createElement('canvas')`.
+    - **Fix:** the worker always passes `canvas: new OffscreenCanvas(1, 1)`. Verified with a spoofed Chrome-iOS user agent.
+    - **Note:** use Safari for the home-screen app.
+- **Camera after returning from another app:** camera_utils used to restart the paused video on every frame, so dropping it froze the picture on return. `resumeCamera()` now handles this:
+  - **When it runs:** on `visibilitychange`, `pageshow`, `focus`, a video `pause`, and a track's `ended`.
+  - **What it does:** it plays the video again. If the system ended the camera track, it reopens the same camera.
+- **Testing hook:** `window.__dragonPerf` exposes `PERF`, `perfLog` and the loop's state.
 
 ### Offline operation (before the shoot)
 

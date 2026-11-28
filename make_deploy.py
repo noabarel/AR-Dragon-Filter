@@ -8,7 +8,8 @@ deploy/ is gitignored; delete old builds whenever you like.
 import os, shutil, sys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-FILES = ['index.html', 'manifest.webmanifest', '_headers', 'icons', '3DAssets/dragon_animated/dragon_animated.glb']
+FILES = ['index.html', 'pose-worker.js', 'manifest.webmanifest', '_headers', 'icons',
+         '3DAssets/dragon_animated/dragon_animated.glb']
 
 
 def main(name):

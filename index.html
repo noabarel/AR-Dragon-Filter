@@ -128,6 +128,24 @@
       display: flex; align-items: center; gap: 7px; margin-bottom: 8px; pointer-events: auto;
     }
     #debug-panel .dbg-toggle-row input[type="checkbox"] { accent-color: #7fd0ff; width: 14px; height: 14px; flex: none; }
+    #debug-panel select {
+      flex: 1; pointer-events: auto; font-size: 12px; padding: 2px 4px; border-radius: 4px;
+      background: #222; color: #ffee00; border: 1px solid rgba(255,255,255,0.25);
+    }
+    /* the one control Michal needs on the phone: big, and its colour says which engine runs */
+    #debug-panel .engine-btn {
+      display: block; width: 100%; margin: 8px 0 4px; padding: 14px 10px;
+      pointer-events: auto; cursor: pointer; border-radius: 10px;
+      font-family: Arial, sans-serif; font-size: 16px; font-weight: bold; line-height: 1.3;
+      color: #fff; border: 2px solid rgba(255,255,255,0.5); direction: rtl;
+    }
+    #debug-panel .engine-btn.main   { background: #8a5a00; }
+    #debug-panel .engine-btn.worker { background: #0b7a3e; }
+    #debug-panel .engine-btn small { display: block; font-size: 12px; font-weight: normal; opacity: 0.85; }
+    #debug-panel .engine-state { font-size: 11px; color: #ccc; margin-bottom: 4px; direction: rtl; text-align: right; white-space: normal; }
+    #debug-panel .engine-state .err { display: block; direction: ltr; text-align: left; color: #ff9a9a; word-break: break-word; }
+    #debug-panel .dbg-perf-bad { color: #ff7a7a; font-weight: bold; }
+    #debug-panel .dbg-perf-ok { color: #7fffb0; }
     #debug-panel .dbg-toggle-row label { color: #ddd; cursor: pointer; }
     #debug-panel .dbg-reset-btn {
       pointer-events: auto; cursor: pointer; margin-top: 4px;
@@ -157,6 +175,12 @@
 
   <div id="debug-panel" hidden>
     <div class="dbg-title">DEBUG <span class="dbg-hint">(D או נגיעה במסך לכיבוי)</span></div>
+    <button id="engine-btn" class="engine-btn"></button>
+    <div id="engine-state" class="engine-state"></div>
+    <div class="dbg-tune-group">ביצועים</div>
+    <div id="dbg-perf-live"></div>
+    <div id="dbg-perf"></div>
+    <div class="dbg-section"></div>
     <div id="dbg-live"></div>
     <div class="dbg-section">
       <div class="dbg-title">כיוונון (חי)</div>
@@ -175,7 +199,6 @@
 
   <!-- MediaPipe (legacy CDN - most stable on iOS Safari) -->
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
 
   <script type="importmap">
   {
@@ -290,6 +313,32 @@
       statusEl.hidden = !(DEBUG || isError);
     }
 
+    // ── Performance settings ──
+    // Chosen in the debug panel's "ביצועים" group and remembered on this device (localStorage),
+    // so a launch from the home screen — which has no URL parameters — keeps them.
+    // The defaults reproduce v5 exactly, so the readout first measures the baseline.
+    const PERF_DEFAULT = {
+      POSE_ENGINE: 'main', // 'main' = legacy @mediapipe/pose on the page's thread (v5);
+                           // 'worker' = tasks-vision PoseLandmarker in pose-worker.js, off the render thread
+      DPR: 2,            // max render pixel ratio (iPhone screens are 3)
+      ANTIALIAS: true,   // MSAA on the dragon's edges — changing it reloads the page
+      POSE_MODEL: 1,     // MediaPipe Pose: 0 = lite, 1 = full
+      POSE_HZ: 30,       // max pose detections per second (30 ≈ every camera frame)
+      POSE_INPUT: 0,     // width of the picture sent to pose detection; 0 = the camera's own size
+      EXTENTS_EVERY: 1,  // measure the dragon's on-screen size every N frames
+    };
+    const PERF_KEY = 'dragon-perf';
+    const PERF = { ...PERF_DEFAULT, ...(() => {
+      try { return JSON.parse(localStorage.getItem(PERF_KEY) || '{}'); } catch { return {}; }
+    })() };
+    function savePerf() { try { localStorage.setItem(PERF_KEY, JSON.stringify(PERF)); } catch { /* private mode */ } }
+
+    // What the readout is computed from: render frame times, CPU time per frame, pose calls.
+    const perfLog = { frames: [], cpuMs: 0, pose: [] };
+    const PERF_SPAN = 5000; // ms of history kept
+    let onPerfTick = null;  // set by the pose section (defined further down), called with the readout
+    function logTrim(arr, now) { while (arr.length && arr[0].t < now - PERF_SPAN) arr.shift(); }
+
     const GIZMO = {
       head:      0x00e5ff, // cyan        — head circle
       body:      0xff66aa, // pink        — body box
@@ -323,8 +372,8 @@
     let H = window.innerHeight;
     const U = () => Math.min(W, H);
 
-    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: PERF.ANTIALIAS });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, PERF.DPR));
     renderer.setClearColor(0x000000, 0); // transparent bg — video shows through
 
     const scene = new THREE.Scene();
@@ -1116,12 +1165,16 @@
     const clock = new THREE.Clock();
     let fps = 0;
 
-    function animate() {
+    function animate(now) {
       requestAnimationFrame(animate);
+      if (now) { perfLog.frames.push({ t: now }); logTrim(perfLog.frames, now); }
       frame(Math.min(clock.getDelta(), 0.1)); // clamped: the first frame after a background tab can be seconds long
     }
 
+    let extentsTick = 0;
+
     function frame(dt) {
+      const t0 = performance.now();
       // Two frames can share a timestamp (dt = 0): skip the simulation for those —
       // the lean is acceleration ÷ dt — but still draw.
       if (dt > 0) {
@@ -1130,7 +1183,9 @@
       }
       for (const m of modelMaterials) m.envMapIntensity = CFG.ENV_INTENSITY;
       applyTransforms();
-      measureExtents();
+      // the on-screen size changes slowly (turning, wing beats): measuring it every few frames
+      // saves CPU skinning ~2k vertices; the edge clamp below uses the latest measurement
+      if (++extentsTick >= PERF.EXTENTS_EVERY) { extentsTick = 0; measureExtents(); }
       // turning changes how much screen the dragon covers — clamp again with this frame's measurement
       clampToSafe();
       applyTransforms();
@@ -1140,6 +1195,8 @@
         updateDebugPanel(dt);
       }
       renderer.render(scene, cam3d);
+      // CPU time of this frame (the GPU's share shows up as a lower frame rate instead)
+      perfLog.cpuMs = perfLog.cpuMs * 0.95 + (performance.now() - t0) * 0.05;
     }
 
     function updateGizmos() {
@@ -1383,6 +1440,83 @@
     updateFrameSlider();
     renderTuningValues();
 
+    // ── Performance group: a readout and a select per setting ──
+    const dbgPerf = document.getElementById('dbg-perf');
+    const dbgPerfLive = document.getElementById('dbg-perf-live');
+    const PERF_CONTROLS = [
+      { key: 'DPR',           label: 'DPR — חדות הרינדור (המסך של האייפון הוא 3)',      options: [[1, '1'], [1.5, '1.5'], [2, '2 (v5)'], [3, '3']] },
+      { key: 'ANTIALIAS',     label: 'ANTIALIAS — החלקת קצוות (טוען את הדף מחדש)',      options: [[true, 'on (v5)'], [false, 'off']] },
+      { key: 'POSE_MODEL',    label: 'POSE_MODEL — מודל זיהוי הגוף',                     options: [[1, 'full (v5)'], [0, 'lite']] },
+      { key: 'POSE_HZ',       label: 'POSE_HZ — כמה זיהויים בשנייה, לכל היותר. off = בלי זיהוי (רק לבדיקה)', options: [[30, '30 (v5)'], [20, '20'], [15, '15'], [10, '10'], [0, 'off — בדיקה']] },
+      { key: 'POSE_INPUT',    label: 'POSE_INPUT — רוחב התמונה שנשלחת לזיהוי (px). באייפד הקטנה האטה', options: [[0, 'מלא (v5)'], [640, '640'], [480, '480'], [320, '320']] },
+      { key: 'EXTENTS_EVERY', label: 'EXTENTS_EVERY — מדידת גודל הדרקון כל N פריימים', options: [[1, '1 (v5)'], [2, '2'], [3, '3'], [4, '4']] },
+    ];
+    function buildPerfControls() {
+      dbgPerf.innerHTML = PERF_CONTROLS.map((c) => `
+        <div class="dbg-tune-row">
+          <div class="dbg-tune-label">${c.label}</div>
+          <div class="dbg-tune-controls">
+            <select id="perf-${c.key}">${c.options.map(([v, l], i) =>
+              `<option value="${i}" ${v === PERF[c.key] ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          </div>
+        </div>`).join('') +
+        '<button class="dbg-reset-btn" id="perf-reset">↺ ביצועים: חזרה לברירת המחדל (v5)</button>';
+      PERF_CONTROLS.forEach((c) => {
+        document.getElementById(`perf-${c.key}`).addEventListener('change', (e) => {
+          PERF[c.key] = c.options[+e.target.value][0];
+          savePerf();
+          applyPerf(c.key);
+        });
+      });
+      document.getElementById('perf-reset').addEventListener('click', () => {
+        const reload = PERF.ANTIALIAS !== PERF_DEFAULT.ANTIALIAS;
+        Object.assign(PERF, PERF_DEFAULT);
+        savePerf();
+        if (reload) return location.reload();
+        ['DPR', 'POSE_MODEL'].forEach(applyPerf);
+        buildPerfControls();
+      });
+    }
+    function applyPerf(key) {
+      if (key === 'DPR') { renderer.setPixelRatio(Math.min(window.devicePixelRatio, PERF.DPR)); layout(); }
+      if (key === 'ANTIALIAS') location.reload(); // WebGL can't switch MSAA on a live context
+      if (key === 'POSE_MODEL') {
+        pose.setOptions({ modelComplexity: PERF.POSE_MODEL });
+        if (poseWorker) poseWorker.postMessage({ type: 'init', model: PERF.POSE_MODEL });
+      }
+      perfLog.pose.length = 0; // a fresh measurement for the new setting
+      perfLog.frames.length = 0;
+    }
+    buildPerfControls();
+
+    function renderPerfLive(now) {
+      const fr = perfLog.frames, ps = perfLog.pose;
+      logTrim(fr, now); logTrim(ps, now);
+      const rate = (arr) => {
+        const r = arr.filter((e) => e.t > now - 2000);
+        return r.length > 1 ? (r.length - 1) * 1000 / (r[r.length - 1].t - r[0].t) : 0;
+      };
+      let worst = 0, freezes = 0;
+      for (let i = 1; i < fr.length; i++) {
+        const gap = fr[i].t - fr[i - 1].t;
+        if (gap > worst) worst = gap;
+        if (gap > 50) freezes++;
+      }
+      const fps = rate(fr), hz = rate(ps);
+      const avg = ps.length ? ps.reduce((a, p) => a + p.ms, 0) / ps.length : 0;
+      const max = ps.reduce((a, p) => Math.max(a, p.ms), 0);
+      const withWork = ps.filter((p) => p.work !== undefined);
+      const work = withWork.length ? withWork.reduce((a, p) => a + p.work, 0) / withWork.length : 0;      const tag = (bad, text) => `<span class="${bad ? 'dbg-perf-bad' : 'dbg-perf-ok'}">${text}</span>`;
+      const dpr = renderer.getPixelRatio();
+      dbgPerfLive.innerHTML = `
+        <div class="dbg-row"><span>RENDER</span>${tag(fps < 50, `${fps.toFixed(0)} fps`)}</div>
+        <div class="dbg-row"><span>FREEZES &gt;50ms (5s)</span>${tag(freezes > 0, `${freezes} · worst ${worst.toFixed(0)}ms`)}</div>
+        <div class="dbg-row"><span>POSE (${PERF.POSE_ENGINE})</span><span>${PERF.POSE_HZ ? `${hz.toFixed(0)}/s · ${avg.toFixed(0)}ms avg · ${max.toFixed(0)} max` : 'off'}</span></div>
+        ${work ? `<div class="dbg-row"><span>WORKER COMPUTE</span><span>${work.toFixed(0)}ms avg (off the render thread)</span></div>` : ''}        <div class="dbg-row"><span>CPU / FRAME</span><span>${perfLog.cpuMs.toFixed(1)}ms</span></div>
+        <div class="dbg-row"><span>PIXELS</span><span>${Math.round(W * dpr)}×${Math.round(H * dpr)} · dpr ${dpr}/${window.devicePixelRatio} · AA ${PERF.ANTIALIAS ? 'on' : 'off'}</span></div>
+      `;
+    }
+
     function setDebug(on) {
       DEBUG = on;
       dbgPanel.hidden = !DEBUG;
@@ -1425,6 +1559,8 @@
       const now = performance.now();
       if (now - lastPanelUpdate < 100) return;
       lastPanelUpdate = now;
+      renderPerfLive(now);
+      if (onPerfTick) onPerfTick();
 
       const face = faceSeen(now), u = U();
       // an action that never played still reports weight 1 — only compare scheduled ones
@@ -1449,9 +1585,7 @@
         <div class="dbg-row"><span>FIREBREATH</span><span>${attacking ? `frame ${fireFrame} / ${clipFrameCount}` : '—'}</span></div>
         <div class="dbg-row"><span>FIRE BALLS / LIGHT</span><span>${balls.length} / ${mouthLight.intensity.toFixed(0)}</span></div>
         <div class="dbg-row"><span>CANVAS / U</span><span>${W}×${H} / ${u}px</span></div>
-        <div class="dbg-row"><span>CAMERA</span><span>${video.videoWidth ? video.videoWidth + '×' + video.videoHeight : '—'}</span></div>
-        <div class="dbg-row"><span>FPS</span><span>${fps.toFixed(0)}</span></div>
-      `;
+        <div class="dbg-row"><span>CAMERA</span><span>${video.videoWidth ? video.videoWidth + '×' + video.videoHeight : '—'}</span></div>      `;
     }
 
     nextSpot(false);
@@ -1465,7 +1599,7 @@
     });
 
     pose.setOptions({
-      modelComplexity: 1,       // 0=lite, 1=full, 2=heavy
+      modelComplexity: PERF.POSE_MODEL, // 0=lite, 1=full, 2=heavy — set in the debug panel (ביצועים)
       smoothLandmarks: true,
       minDetectionConfidence: 0.5,
       minTrackingConfidence: 0.5
@@ -1553,27 +1687,165 @@
     const camPicker = document.getElementById('cam-picker');
     const camError  = document.getElementById('cam-error');
 
+    // Pose detection, on our own stream (until v5, camera_utils' Camera opened a second one).
+    // Runs on each new camera frame, at most POSE_HZ times a second and never two at once;
+    // the dragon keeps rendering at the screen's rate in between — its motion is smoothed and
+    // doesn't need a fresh person position every frame. POSE_INPUT sends a smaller copy of the
+    // picture (landmarks are normalised, so the mapping to the screen doesn't change).
+    const poseCanvas = document.createElement('canvas');
+    const poseCtx = poseCanvas.getContext('2d');
+    let poseLoopOn = false, poseBusy = false, lastPoseSend = -Infinity;
+
+    function nextPoseTick() {
+      if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(poseTick);
+      else requestAnimationFrame(poseTick);
+    }
+
+    // ── The worker engine (POSE_ENGINE = 'worker'): pose-worker.js runs tasks-vision's
+    // PoseLandmarker on its own thread. Frames go over as ImageBitmaps; landmarks come back in the
+    // legacy format, into the same handleResults(). If the worker fails, the main engine takes over.
+    let poseWorker = null, workerState = 'off', workerError = '', poseSentAt = 0;
+
+    function ensureWorker() {
+      if (poseWorker || workerState === 'error') return;
+      try {
+        poseWorker = new Worker('pose-worker.js');
+      } catch (e) {
+        workerState = 'error'; workerError = String(e.message || e);
+        return;
+      }
+      workerState = 'loading';
+      poseWorker.onmessage = (e) => {
+        const d = e.data;
+        if (d.type === 'ready') { workerState = 'ready'; return; }
+        if (d.type === 'error') { workerState = 'error'; workerError = d.message; poseBusy = false; return; }
+        if (d.type === 'result') {
+          handleResults({ poseLandmarks: d.landmarks });
+          const end = performance.now();
+          perfLog.pose.push({ t: end, ms: end - poseSentAt, work: d.ms });
+          logTrim(perfLog.pose, end);
+        }
+        poseBusy = false; // 'result' or 'skipped'
+      };
+      poseWorker.onerror = (e) => {
+        workerState = 'error'; workerError = e.message || 'worker failed to start';
+        poseBusy = false;
+      };
+      poseWorker.postMessage({ type: 'init', model: PERF.POSE_MODEL });
+    }
+
+    function sendToWorker(now) {
+      poseBusy = true;
+      poseSentAt = now;
+      const vw = video.videoWidth, vh = video.videoHeight;
+      const opts = PERF.POSE_INPUT && vw > PERF.POSE_INPUT
+        ? { resizeWidth: PERF.POSE_INPUT, resizeHeight: Math.round(PERF.POSE_INPUT * vh / vw), resizeQuality: 'low' }
+        : undefined;
+      (opts ? createImageBitmap(video, opts) : createImageBitmap(video))
+        .then((bitmap) => poseWorker.postMessage({ type: 'frame', bitmap, ts: now }, [bitmap]))
+        .catch((e) => { console.warn('createImageBitmap failed', e); poseBusy = false; });
+    }
+
+    async function poseTick() {
+      nextPoseTick();
+      const now = performance.now();
+      if (!PERF.POSE_HZ) return; // detection off — a test setting, to see what rendering alone costs
+      if (poseBusy && now - poseSentAt > 3000) poseBusy = false; // a lost worker reply mustn't stop detection
+      if (poseBusy || video.readyState < 2 || now - lastPoseSend < 1000 / PERF.POSE_HZ - 4) return;
+      if (PERF.POSE_ENGINE === 'worker') {
+        ensureWorker();
+        if (workerState === 'ready') { lastPoseSend = now; sendToWorker(now); return; }
+        if (workerState === 'loading') return;
+        // 'error': fall through to the main engine, so tracking keeps working
+      }
+      lastPoseSend = now;
+      poseBusy = true;
+      poseSentAt = now;
+      let image = video;
+      const vw = video.videoWidth, vh = video.videoHeight;
+      if (PERF.POSE_INPUT && vw > PERF.POSE_INPUT) {
+        const w = PERF.POSE_INPUT, h = Math.round(w * vh / vw);
+        if (poseCanvas.width !== w || poseCanvas.height !== h) { poseCanvas.width = w; poseCanvas.height = h; }
+        poseCtx.drawImage(video, 0, 0, w, h);
+        image = poseCanvas;
+      }
+      try {
+        await pose.send({ image });
+      } catch (e) {
+        console.warn('pose.send failed', e);
+      }
+      const end = performance.now();
+      perfLog.pose.push({ t: end, ms: end - now });
+      logTrim(perfLog.pose, end);
+      poseBusy = false;
+    }
+
+    function startPoseLoop() {
+      if (poseLoopOn) return;
+      poseLoopOn = true;
+      nextPoseTick();
+    }
+
+    // for testing from the console / automation: the readout's raw data and the loop's state
+    window.__dragonPerf = {
+      PERF, perfLog,
+      get poseBusy() { return poseBusy; }, get poseLoopOn() { return poseLoopOn; },
+      get workerState() { return workerState; }, get workerError() { return workerError; },
+    };
+
+    // The engine button at the top of the debug panel: one tap switches, the choice is remembered.
+    const engineBtn = document.getElementById('engine-btn');
+    const engineStateEl = document.getElementById('engine-state');
+    function renderEngineButton() {
+      const w = PERF.POSE_ENGINE === 'worker';
+      engineBtn.className = 'engine-btn ' + (w ? 'worker' : 'main');
+      engineBtn.innerHTML = w
+        ? 'מנוע זיהוי: WORKER (חדש) <small>לחיצה ← חזרה למנוע הישן (v5)</small>'
+        : 'מנוע זיהוי: ראשי (ישן, v5) <small>לחיצה ← מעבר ל-WORKER (חדש)</small>';
+    }
+    function renderEngineState() {
+      if (PERF.POSE_ENGINE !== 'worker') { engineStateEl.textContent = ''; return; }
+      if (workerState === 'error') {
+        engineStateEl.innerHTML = 'ה-worker נכשל — רץ על המנוע הישן:<span class="err"></span>';
+        engineStateEl.querySelector('.err').textContent = workerError; // the full message, readable in a screenshot
+        return;
+      }
+      engineStateEl.textContent = { off: '', loading: 'ה-worker נטען… (כמה שניות)', ready: 'ה-worker פועל ✓' }[workerState];
+    }
+    engineBtn.addEventListener('click', () => {
+      PERF.POSE_ENGINE = PERF.POSE_ENGINE === 'worker' ? 'main' : 'worker';
+      savePerf();
+      perfLog.pose.length = 0;
+      perfLog.frames.length = 0;
+      if (PERF.POSE_ENGINE === 'worker') { if (workerState === 'error') { workerState = 'off'; poseWorker = null; } ensureWorker(); }
+      renderEngineButton();
+      renderEngineState();
+    });
+    renderEngineButton();
+    onPerfTick = renderEngineState;
+
+    let cameraChosen = false, reopening = false;
+
     function startCamera(front) {
       FRONT_CAMERA = front;
+      cameraChosen = true;
       const facing = front ? 'user' : 'environment';
       video.style.transform = front ? 'scaleX(-1)' : 'none';
       camPicker.hidden = true;
       camError.textContent = '';
 
-      navigator.mediaDevices.getUserMedia({
+      return navigator.mediaDevices.getUserMedia({
         video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } }
       })
       .then((stream) => {
+        const old = video.srcObject;
+        if (old && old !== stream) old.getTracks().forEach((t) => t.stop());
         video.srcObject = stream;
+        // the phone can end the camera while the app is in the background: reopen it on return
+        stream.getVideoTracks().forEach((t) => { t.onended = () => { if (!document.hidden) resumeCamera(); }; });
         video.onloadedmetadata = () => {
-          const mpCam = new Camera(video, {
-            onFrame: async () => { await pose.send({ image: video }); },
-            // camera_utils opens its own stream (default: front camera) over ours, so it needs this too
-            facingMode: facing,
-            width: 1280,
-            height: 720
-          });
-          mpCam.start();
+          video.play().catch(() => {});
+          startPoseLoop();
           setStatus('מחפש גוף...');
         };
       })
@@ -1584,6 +1856,25 @@
         setStatus('❌ אין גישה למצלמה', true);
       });
     }
+
+    // Back from another app (or the lock screen). Until v5, camera_utils restarted the paused
+    // video on every frame; now it's done here: play the video again, and if the system ended
+    // the camera, reopen the same one.
+    function resumeCamera() {
+      if (!cameraChosen || document.hidden || reopening) return;
+      const tracks = video.srcObject ? video.srcObject.getVideoTracks() : [];
+      const live = tracks.length && tracks.every((t) => t.readyState === 'live');
+      if (!live) {
+        reopening = true;
+        startCamera(FRONT_CAMERA).finally(() => { reopening = false; });
+        return;
+      }
+      if (video.paused) video.play().catch(() => {});
+    }
+    document.addEventListener('visibilitychange', resumeCamera);
+    window.addEventListener('pageshow', resumeCamera);
+    window.addEventListener('focus', resumeCamera);
+    video.addEventListener('pause', () => { if (!document.hidden) resumeCamera(); });
 
     document.getElementById('cam-back').addEventListener('click', () => startCamera(false));
     document.getElementById('cam-front').addEventListener('click', () => startCamera(true));
