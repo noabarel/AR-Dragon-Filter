@@ -20,6 +20,9 @@ dist/
 # Kept on disk only for the renders and .blend files inside them.
 /netify Deploy*/
 /Post Production Route/versions/
+
+# Netlify Drop builds (python make_deploy.py <name>)
+/deploy/
 __pycache__/
 *.pyc
 

@@ -23,13 +23,19 @@ The film uses both versions of the dragon, each for a different kind of shot.
 - **Git:** a local repository, branch `main`. It holds code, docs and direction data only.
   - Video, plates, renders, `.blend` files and the animator's source project (`DragoNoa/`) stay out of git. See `.gitignore`.
 - **Versions = git commits with tags:**
-  - **Live filter:** the live filter lives at the repo root (`index.html` plus `3DAssets/dragon_animated/dragon_animated.glb`). Versions are tagged `filter-v1`, `filter-v2`, `filter-v3`, `filter-v3.1` and `filter-v4`.
+  - **Live filter:** the live filter lives at the repo root (`index.html` plus `3DAssets/dragon_animated/dragon_animated.glb`). Versions are tagged `filter-v1`, `filter-v2`, `filter-v3`, `filter-v3.1`, `filter-v4` and `filter-v5`.
   - **Post pipeline:** versions are tagged `post-v1` through `post-v5.2`.
   - **New version:** edit the files in place, commit, and tag it once it's approved.
   - **Retired folders:** the old per-version folders (`netify Deploy…`, `Post Production Route/versions/`) are no longer used and are gitignored. They are kept on disk only for their renders and `.blend` files.
-- **Deploying a filter version to the phone:** Netlify Drop needs a folder that holds `index.html` and `3DAssets/`.
-  - Build a temporary folder outside the repo for this.
-  - Never drop the whole project folder: it contains large local media that isn't in git.
+- **Deploying a filter version to the phone:** run `python make_deploy.py <name>`.
+  - It builds `deploy/<name>/` (gitignored) with `index.html`, the manifest, `_headers`, the icons and the model.
+  - **With the Netlify connector:** `deploy-site` on the `ar-dragon` project (its site ID is in `AGENTS-local.md`) returns an `npx @netlify/mcp … --proxy-path …` command. Run it **from inside `deploy/<name>/`**, because it uploads the current directory. It publishes to https://ar-dragon.netlify.app, which is the test address. Netlify keeps earlier deploys, so you can roll back from its dashboard.
+  - **Without the connector:** drag the folder onto Netlify Drop.
+  - Never deploy the whole project folder: it contains large local media that isn't in git.
+- **Home-screen web app (since v5):** `manifest.webmanifest`, `icons/`, and iOS web-app meta tags.
+  - The video and the canvas run full-bleed under the notch.
+  - UI that must stay readable is inset with `env(safe-area-inset-*)`.
+  - iOS keeps the status bar, translucent over the picture. True fullscreen isn't available to web apps on iPhone.
 - **Flight sandbox:** a 2D prototype of the motion rules, using the same slider names as the filter. Try major behaviour changes there first. The link is in `AGENTS-local.md`.
 - **Fire lab:** the real dragon, frozen in the FireBreath pose in profile, with four fire layers to compare on different backgrounds or a reference photo. The link is in `AGENTS-local.md`.
   - **The four layers:** Blender-style particles, a shader jet, a mouth light and a glow.

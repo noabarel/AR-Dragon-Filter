@@ -6,7 +6,8 @@ Open work, grouped by pipeline. See [AGENTS.md](AGENTS.md) for context on each i
 
 The live filter is now used on set for shots where the iPhone is visible in hand, so it must be reliable on the day.
 
-- [ ] **⭐ Full screen on iPhone (top priority):** run as a home-screen web app with no Safari chrome. That means the iOS web-app meta tags, a manifest and icons, and safe-area handling around the notch and home indicator.
+- [x] **Full screen on iPhone** (`filter-v5`): home-screen web app, verified on the phone 2026-11-28.
+- [ ] **Camera permission on every launch:** iOS asks again each time the home-screen app opens. This is an iOS limitation for web apps. Look into mitigations (e.g. keep the app open between takes; remember the chosen camera so only the system prompt remains).
 - [ ] **Remove the Netlify badge** from the deployed page.
 - [ ] **Social-camera UI layer:** an overlay that reads as a familiar social camera app (Snapchat-like), but is original enough to avoid copyright and trademark issues. No logos, no exact icons, no exact layout.
 - [ ] **Offline mode:** bundle all libraries and the pose model locally (~20–25 MB, currently loaded from CDNs), add a service worker, and support "Add to Home Screen". The page must open in airplane mode.

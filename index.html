@@ -2,11 +2,26 @@
 <html lang="he">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <!-- viewport-fit=cover: the camera picture runs under the notch and the home indicator;
+       UI that must stay readable is pushed in with env(safe-area-inset-*) -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Dragon AR</title>
+
+  <!-- Full screen as a home-screen web app (Safari → Share → Add to Home Screen).
+       iOS has no true fullscreen for web apps: the status bar stays, translucent over the picture. -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Dragon AR">
+  <meta name="theme-color" content="#000000">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { background: #000; overflow: hidden; }
+    html, body { height: 100%; background: #000; overscroll-behavior: none; }
+    body { overflow: hidden; }
 
     /* width/height are overwritten from JS with the canvas's exact size — on iOS
        Safari 100vh is taller than innerHeight while the toolbar shows, which
@@ -29,7 +44,7 @@
 
     #status {
       position: absolute;
-      bottom: 32px; left: 50%;
+      bottom: calc(32px + env(safe-area-inset-bottom)); left: 50%;
       transform: translateX(-50%);
       color: rgba(255, 255, 255, 0.6);
       font-family: Arial, sans-serif;
@@ -53,7 +68,8 @@
       font-family: Arial, sans-serif;
       color: #fff;
       text-align: center;
-      padding: 24px;
+      padding: calc(24px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-right))
+               calc(24px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
     }
     #cam-picker[hidden] { display: none; }
     #cam-picker h1 { font-size: 20px; font-weight: normal; margin-bottom: 6px; }
@@ -72,9 +88,10 @@
 
     #debug-panel {
       position: absolute;
-      top: 10px; left: 10px;
+      top: calc(10px + env(safe-area-inset-top));
+      left: calc(10px + env(safe-area-inset-left));
       width: 290px;
-      max-height: calc(100vh - 20px);
+      max-height: calc(100vh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
       overflow-y: auto;
       background: rgba(0, 0, 0, 0.75);
       border: 1px solid rgba(255, 255, 255, 0.15);

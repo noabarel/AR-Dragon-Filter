@@ -1,0 +1,6 @@
+# Netlify response headers (https://docs.netlify.com/routing/headers/)
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+
+/*.glb
+  Content-Type: model/gltf-binary
