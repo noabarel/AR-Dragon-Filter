@@ -32,6 +32,18 @@ The film uses both versions of the dragon, each for a different kind of shot.
   - **With the Netlify connector:** `deploy-site` on the `ar-dragon` project (its site ID is in `AGENTS-local.md`) returns an `npx @netlify/mcp … --proxy-path …` command. Run it **from inside `deploy/<name>/`**, because it uploads the current directory. It publishes to https://ar-dragon.netlify.app, which is the test address. Netlify keeps earlier deploys, so you can roll back from its dashboard.
   - **Without the connector:** drag the folder onto Netlify Drop.
   - Never deploy the whole project folder: it contains large local media that isn't in git.
+- **Two builds from one `index.html`:**
+  - **Test build** → https://ar-dragon.netlify.app: the debug panel, tuning and settings.
+  - **Prod build** → https://dragon-ar-prod.netlify.app: `python make_deploy.py <name> --prod` marks `<html data-build="prod">`, and the page reads it as `PROD`.
+    - No debug UI (no panel, tap and `D` do nothing, no status text except errors).
+    - Fixed settings: `CFG` defaults, `PERF` defaults plus `POSE_ENGINE: 'worker'`, nothing read from `localStorage`.
+    - It opens straight on the back camera. The camera picker shows only if the camera fails.
+  - **The camera-app overlay (`#fake-ui`):** copied from the designer's `FakeUI/fake-ui-overlay.html` (the marked parts only).
+    - **Layers:** video 0, canvas 1, overlay 2, status 3, debug panel 5, picker 6.
+    - **Visual only:** `pointer-events: none`, except the flip icon (`#fake-ui-flip`), which switches between the back and front cameras.
+    - **Colours:** `--accent` and `--lens` (red, `#e5243b`, chosen 2026-11-30).
+    - **Toggles:** `CFG.FAKE_UI` in the test build; always on in prod.
+    - **Font:** Inter, from Google Fonts (needs to be bundled for offline mode).
 - **Home-screen web app (since v5):** `manifest.webmanifest`, `icons/`, and iOS web-app meta tags.
   - The video and the canvas run full-bleed under the notch.
   - UI that must stay readable is inset with `env(safe-area-inset-*)`.

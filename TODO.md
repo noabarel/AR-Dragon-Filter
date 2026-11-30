@@ -13,6 +13,7 @@ The live filter is now used on set for shots where the iPhone is visible in hand
 
 - [x] **Full screen on iPhone** (`filter-v5`): home-screen web app, verified on the phone 2026-11-28.
 - [ ] **Camera permission on every launch:** iOS asks again each time the home-screen app opens. This is an iOS limitation for web apps. Look into mitigations (e.g. keep the app open between takes; remember the chosen camera so only the system prompt remains).
+- [ ] **Remove the Netlify badge on the prod project** (`dragon-ar-prod`, created 2026-11-30). Noa turns it off in the dashboard, as she did for `ar-dragon`.
 - [x] **Remove the Netlify badge** ("Powered by Netlify") from the deployed page — turned off in the Netlify dashboard, 2026-11-28.
 - [ ] **⭐ 1. Frame rate on the shooting phone (iPhone 11) → v6.** Deployed for testing; not committed yet.
   - **The problem:** a screen recording of v4 in Safari showed about 32 fps, with freezes of 70–170 ms.
@@ -29,7 +30,8 @@ The live filter is now used on set for shots where the iPhone is visible in hand
 - [ ] **⭐ 3. UI layer (after 1 and 2):**
   - [ ] **The designer's version:** get the updated UI from the designer session, who is preparing another version now. Wait for the director's approval; the HTML comes from Noa.
     - **Proposal so far:** `FakeUI/Dragon AR – הצעה UI מזויף לסרט.pdf`. It's still a work in progress; don't commit it yet.
-  - [ ] **Build it in:** a social-camera UI layer over the filter. It should read as a familiar app (Snapchat-like), but be original enough to avoid copyright and trademark issues: no logos, no exact icons, no exact layout. It also needs to fit shoot mode and the 25 fps backup recording.
+  - [x] **First build-in (2026-11-30):** the designer's overlay (`or_2046`, red lens) is in both builds, and the flip icon switches cameras. Live at dragon-ar-prod.netlify.app.
+  - [ ] **Remaining:** a social-camera UI layer over the filter. It should read as a familiar app (Snapchat-like), but be original enough to avoid copyright and trademark issues: no logos, no exact icons, no exact layout. It also needs to fit shoot mode and the 25 fps backup recording.
 - [ ] **Offline mode:** bundle all libraries and the pose model locally (~20–25 MB, currently loaded from CDNs), add a service worker, and support "Add to Home Screen". The page must open in airplane mode.
 - [ ] **Shoot mode:** a clean build with nothing debug-related on screen (sliders, camera picker, status text).
   - [ ] Decide what the screen shows: a camera-app-style UI (record button, timer) or the dragon only.

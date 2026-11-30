@@ -15,6 +15,7 @@
   <meta name="apple-mobile-web-app-title" content="Dragon AR">
   <meta name="theme-color" content="#000000">
   <link rel="manifest" href="manifest.webmanifest">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 
@@ -49,7 +50,7 @@
       color: rgba(255, 255, 255, 0.6);
       font-family: Arial, sans-serif;
       font-size: 13px;
-      z-index: 2;
+      z-index: 3;
       pointer-events: none;
       letter-spacing: 0.05em;
     }
@@ -58,7 +59,7 @@
     #cam-picker {
       position: absolute;
       inset: 0;
-      z-index: 4;
+      z-index: 6;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -72,6 +73,45 @@
                calc(24px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
     }
     #cam-picker[hidden] { display: none; }
+    /* prod build: opens straight on the back camera; the picker shows only if the camera fails */
+    html[data-build="prod"] #cam-picker:not(.error) { display: none; }
+
+    /* ===== FAKE UI OVERLAY (FakeUI/fake-ui-overlay.html, from the designer) =====
+       Purely visual, for the film: above the camera and the dragon, below the status, debug
+       panel and camera picker. Only the camera-flip icon (.flip) takes taps.
+       Toggle: CFG.FAKE_UI (debug panel). */
+    #fake-ui {
+      --accent: #7c5cff;   /* avatar, camera tab */
+      --lens: #e5243b;     /* shutter dot + "Dragon" icon (use #7c5cff for the all-purple version) */
+      position: fixed; inset: 0; z-index: 2;
+      pointer-events: none;            /* purely visual: never blocks the real app controls */
+      font-family: Inter, system-ui, sans-serif; color: #fff;
+    }
+    #fake-ui[hidden] { display: none; }
+    #fake-ui .scrim-top { position: absolute; left: 0; right: 0; top: 0; height: 150px; background: linear-gradient(rgba(0,0,0,.35), rgba(0,0,0,0)); }
+    #fake-ui .scrim-bottom { position: absolute; left: 0; right: 0; bottom: 0; height: 260px; background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.5)); }
+    #fake-ui .ic { width: 42px; height: 42px; border-radius: 21px; display: flex; align-items: center; justify-content: center; background: rgba(20,20,28,.38); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+    #fake-ui .top { position: absolute; top: calc(env(safe-area-inset-top) + 12px); left: 16px; right: 16px; display: flex; align-items: center; gap: 10px; }
+    #fake-ui .top .spacer { flex-grow: 1; }
+    #fake-ui .profile { display: flex; align-items: center; gap: 8px; padding: 3px 14px 3px 3px; border-radius: 24px; background: rgba(20,20,28,.38); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+    #fake-ui .avatar { width: 36px; height: 36px; border-radius: 18px; background: var(--accent); display: flex; align-items: flex-end; justify-content: center; overflow: hidden; }
+    #fake-ui .username { font-size: 14px; font-weight: 600; letter-spacing: .1px; }
+    #fake-ui .rail { position: absolute; top: calc(env(safe-area-inset-top) + 70px); right: 16px; display: flex; flex-direction: column; gap: 12px; }
+    #fake-ui .lens-label { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 196px); display: flex; justify-content: center; }
+    #fake-ui .lens-label > div { display: flex; align-items: center; gap: 8px; padding: 7px 14px 7px 8px; border-radius: 20px; background: rgba(20,20,28,.5); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); font-size: 14px; font-weight: 600; }
+    #fake-ui .lens-dot { width: 22px; height: 22px; border-radius: 11px; background: var(--lens); display: flex; align-items: center; justify-content: center; }
+    #fake-ui .shutter-row { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 96px); display: flex; align-items: center; justify-content: center; gap: 14px; }
+    #fake-ui .lens { width: 48px; height: 48px; border-radius: 24px; border: 2px solid rgba(255,255,255,.85); box-sizing: border-box; display: flex; align-items: center; justify-content: center; }
+    #fake-ui .shutter { width: 84px; height: 84px; border-radius: 42px; border: 5px solid #fff; box-sizing: border-box; background: rgba(255,255,255,.12); display: flex; align-items: center; justify-content: center; margin: 0 4px; }
+    #fake-ui .shutter span { width: 18px; height: 18px; border-radius: 9px; background: var(--lens); }
+    #fake-ui .nav { position: absolute; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 14px); height: 62px; border-radius: 31px; background: rgba(16,16,22,.62); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); display: flex; align-items: center; justify-content: space-around; }
+    #fake-ui .nav div { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; font-weight: 500; color: rgba(255,255,255,.72); min-width: 64px; }
+    #fake-ui .nav .active { color: #fff; }
+    #fake-ui .nav .active svg { stroke: var(--accent); }
+    /* the one live control: switches between the back and front camera */
+    #fake-ui .flip { pointer-events: auto; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    #fake-ui .flip:active { transform: scale(0.92); }
+    /* ===== end FAKE UI OVERLAY ===== */
     #cam-picker h1 { font-size: 20px; font-weight: normal; margin-bottom: 6px; }
     #cam-picker button {
       width: min(280px, 80vw);
@@ -101,7 +141,7 @@
       font-size: 11px;
       line-height: 1.55;
       padding: 10px;
-      z-index: 3;
+      z-index: 5;
       pointer-events: none;
       direction: ltr;
       text-align: left;
@@ -163,6 +203,52 @@
 <body>
   <video id="video" autoplay playsinline muted></video>
   <canvas id="canvas"></canvas>
+
+  <!-- ===== FAKE UI OVERLAY markup (FakeUI/fake-ui-overlay.html, from the designer) ===== -->
+  <div id="fake-ui" aria-hidden="true">
+    <div class="scrim-top"></div>
+    <div class="scrim-bottom"></div>
+
+    <div class="top">
+      <div class="profile">
+        <span class="avatar"><svg width="30" height="30" viewBox="0 0 24 24" fill="rgba(255,255,255,.92)"><circle cx="12" cy="9" r="4.2"/><path d="M3.5 24c0-5 3.8-8.5 8.5-8.5s8.5 3.5 8.5 8.5z"/></svg></span>
+        <span class="username">or_2046</span>
+      </div>
+      <div class="spacer"></div>
+      <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></div>
+      <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-3.5 3-6 7-6s7 2.5 7 6"/><path d="M19 7v6M16 10h6"/></svg></div>
+    </div>
+
+    <div class="rail">
+      <div class="ic flip" id="fake-ui-flip"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9a8 8 0 0 1 14-3l2 2"/><path d="M20 4v4h-4"/><path d="M20 15a8 8 0 0 1-14 3l-2-2"/><path d="M4 20v-4h4"/></svg></div>
+      <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M13 2L5 14h6l-1 8 8-12h-6z"/></svg></div>
+      <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg></div>
+      <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
+      <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 10l6 6 6-6"/></svg></div>
+    </div>
+
+    <div class="lens-label"><div>
+      <span class="lens-dot"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"><path d="M12 3l2.6 5.6L20 11l-5.4 2.4L12 19l-2.6-5.6L4 11l5.4-2.4z"/></svg></span>
+      Dragon
+    </div></div>
+
+    <div class="shutter-row">
+      <div class="lens" style="background:#2f6fde"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/></svg></div>
+      <div class="lens" style="background:#e0782f"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></div>
+      <div class="shutter"><span></span></div>
+      <div class="lens" style="background:#1f9e7a"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8 14c1 1.5 2.4 2 4 2s3-.5 4-2"/><path d="M9 9h.01M15 9h.01"/></svg></div>
+      <div class="lens" style="background:#3b3b46"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 4v16" stroke-linecap="round"/></svg></div>
+    </div>
+
+    <div class="nav">
+      <div><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg>Chats</div>
+      <div class="active"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Camera</div>
+      <div><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>Explore</div>
+      <div><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>Me</div>
+    </div>
+  </div>
+  <!-- ===== end FAKE UI OVERLAY markup ===== -->
+
   <div id="status" hidden>טוען...</div>
 
   <!-- visible from the first paint (the module script below loads from a CDN); startCamera() hides it -->
@@ -280,6 +366,7 @@
 
       // look
       ENV_INTENSITY:    0.6,
+      FAKE_UI:          true,  // the designer's camera-app overlay (always on in the prod build)
     };
 
     const POSE_LOST_RESET_MS   = 400;  // MediaPipe drops the odd frame; only a longer loss counts as "no face"
@@ -298,7 +385,10 @@
     const statusEl = document.getElementById('status');
 
     const params = new URLSearchParams(location.search);
-    let DEBUG = params.has('debug');
+    // The prod build (make_deploy.py --prod marks <html data-build="prod">): no debug UI at all,
+    // fixed settings, the worker engine, opens straight on the back camera.
+    const PROD = document.documentElement.dataset.build === 'prod';
+    let DEBUG = !PROD && params.has('debug');
 
     // Chosen on the start screen (#cam-picker); ?cam=front / ?cam=back skips it.
     // The front camera is shown mirrored like a mirror, the back one isn't —
@@ -328,7 +418,9 @@
       EXTENTS_EVERY: 1,  // measure the dragon's on-screen size every N frames
     };
     const PERF_KEY = 'dragon-perf';
-    const PERF = { ...PERF_DEFAULT, ...(() => {
+    // prod: fixed — the worker engine, nothing read from this device's saved test settings
+    const PERF_PROD = { POSE_ENGINE: 'worker' };
+    const PERF = PROD ? { ...PERF_DEFAULT, ...PERF_PROD } : { ...PERF_DEFAULT, ...(() => {
       try { return JSON.parse(localStorage.getItem(PERF_KEY) || '{}'); } catch { return {}; }
     })() };
     function savePerf() { try { localStorage.setItem(PERF_KEY, JSON.stringify(PERF)); } catch { /* private mode */ } }
@@ -1316,6 +1408,7 @@
     const TOGGLES = [
       { key: 'ATTACKS_ENABLED', label: 'ATTACKS_ENABLED — התקפות. כבוי = רק מסתובב (נוח לכיוון הסיבוב)' },
       { key: 'FIRE_BLOOM',      label: 'FIRE_BLOOM — הילה זוהרת סביב הכדורים הלבנים/צהובים (ה-Fog Glow מהסרטון). עוצמה: D_BLOOM' },
+      { key: 'FAKE_UI',         label: 'FAKE_UI — שכבת ממשק אפליקציית המצלמה (של המעצב). בגרסת prod תמיד דלוקה' },
     ];
 
     dbgToggles.innerHTML = TOGGLES.map((t) => `
@@ -1526,8 +1619,15 @@
     setDebug(DEBUG);
 
     window.addEventListener('keydown', (e) => {
+      if (PROD) return;
       if (e.key === 'd' || e.key === 'D') setDebug(!DEBUG);
     });
+
+    // The fake camera-app overlay: shown per CFG.FAKE_UI (always in prod)
+    const fakeUi = document.getElementById('fake-ui');
+    function applyFakeUi() { fakeUi.hidden = !(PROD || CFG.FAKE_UI); }
+    applyFakeUi();
+    document.getElementById('toggle-FAKE_UI').addEventListener('change', applyFakeUi);
 
     // A tap anywhere on the screen toggles the panel too (no keyboard on a phone) —
     // except taps on the panel itself, or a drag that began there (a slider
@@ -1543,7 +1643,8 @@
     };
     window.addEventListener('pointerdown', (e) => { pressStartedInPanel = inPanel(e); });
     window.addEventListener('click', (e) => {
-      if (pressStartedInPanel || inPanel(e) || !camPicker.hidden) return;
+      if (PROD || pressStartedInPanel || inPanel(e) || !camPicker.hidden) return;
+      if (e.target.closest('#fake-ui-flip')) return; // the camera-flip icon has its own job
       setDebug(!DEBUG);
     });
 
@@ -1832,14 +1933,16 @@
       const facing = front ? 'user' : 'environment';
       video.style.transform = front ? 'scaleX(-1)' : 'none';
       camPicker.hidden = true;
+      camPicker.classList.remove('error');
       camError.textContent = '';
+      // release the current camera first: iPhones can't open a second one while the first is on
+      if (video.srcObject) video.srcObject.getTracks().forEach((t) => t.stop());
+      reopening = true; // resumeCamera() stays out while we switch
 
       return navigator.mediaDevices.getUserMedia({
         video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } }
       })
       .then((stream) => {
-        const old = video.srcObject;
-        if (old && old !== stream) old.getTracks().forEach((t) => t.stop());
         video.srcObject = stream;
         // the phone can end the camera while the app is in the background: reopen it on return
         stream.getVideoTracks().forEach((t) => { t.onended = () => { if (!document.hidden) resumeCamera(); }; });
@@ -1850,11 +1953,13 @@
         };
       })
       .catch(() => {
-        // back to the picker so the other camera can be tried
+        // back to the picker so the other camera can be tried (in prod too: .error shows it)
         camError.textContent = '❌ אין גישה למצלמה — אפשר לנסות שוב או לבחור אחרת';
         camPicker.hidden = false;
+        camPicker.classList.add('error');
         setStatus('❌ אין גישה למצלמה', true);
-      });
+      })
+      .finally(() => { reopening = false; });
     }
 
     // Back from another app (or the lock screen). Until v5, camera_utils restarted the paused
@@ -1864,11 +1969,7 @@
       if (!cameraChosen || document.hidden || reopening) return;
       const tracks = video.srcObject ? video.srcObject.getVideoTracks() : [];
       const live = tracks.length && tracks.every((t) => t.readyState === 'live');
-      if (!live) {
-        reopening = true;
-        startCamera(FRONT_CAMERA).finally(() => { reopening = false; });
-        return;
-      }
+      if (!live) { startCamera(FRONT_CAMERA); return; }
       if (video.paused) video.play().catch(() => {});
     }
     document.addEventListener('visibilitychange', resumeCamera);
@@ -1879,8 +1980,15 @@
     document.getElementById('cam-back').addEventListener('click', () => startCamera(false));
     document.getElementById('cam-front').addEventListener('click', () => startCamera(true));
 
+    // the overlay's flip icon: back ⇄ front camera
+    document.getElementById('fake-ui-flip').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (cameraChosen) startCamera(!FRONT_CAMERA);
+    });
+
     const camParam = params.get('cam');
     if (camParam === 'front' || camParam === 'back') startCamera(camParam === 'front');
+    else if (PROD) startCamera(false); // prod opens straight on the back camera
   </script>
 </body>
 </html>
