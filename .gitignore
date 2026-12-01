@@ -58,3 +58,6 @@ __pycache__/
 /Post Production Route/versions/*/renders/
 /Post Production Route/versions/*/blender/
 /Post Production Route/versions/*/director/frames/
+
+# Job-application material (case study PDF and its sources): kept local
+/portfolio/

@@ -52,6 +52,8 @@ On real phones the dragon stuttered. A performance readout in the debug build sh
 
 ## 02 · The post-production pipeline
 
+*How can a film director direct an animation in detail without learning any new tools?*
+
 For shots where the phone's frame fills the cinema screen, every beat is directed by hand.
 
 ```mermaid
