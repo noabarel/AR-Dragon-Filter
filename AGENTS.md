@@ -1,7 +1,8 @@
 # AGENTS.md
 
 Onboarding notes for any agent or new session picking up this project. For the full picture, see:
-- [README.md](README.md) — project overview
+- [README.md](README.md) — the public overview (English, a short case study)
+- [PROJECT-NOTES.md](PROJECT-NOTES.md) — the earlier Hebrew overview: how the filter behaves, how to run and deploy it
 - [FLOW.md](FLOW.md) — what each slider does, in director's terms
 - [DEBUG.md](DEBUG.md) — technical reference
 - [TODO.md](TODO.md) — open work, by pipeline

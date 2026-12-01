@@ -13,7 +13,14 @@ The live filter is now used on set for shots where the iPhone is visible in hand
 
 - [x] **Full screen on iPhone** (`filter-v5`): home-screen web app, verified on the phone 2026-11-28.
 - [ ] **Camera permission on every launch:** iOS asks again each time the home-screen app opens. This is an iOS limitation for web apps. Look into mitigations (e.g. keep the app open between takes; remember the chosen camera so only the system prompt remains).
-- [ ] **Remove the Netlify badge on the prod project** (`dragon-ar-prod`, created 2026-11-30). Noa turns it off in the dashboard, as she did for `ar-dragon`.
+- [ ] **Which back lens the browser picks:** `facingMode: 'environment'` lets the browser choose.
+  - **OnePlus Nord (Android):** it picks the **ultra-wide**.
+  - **iPhone:** Safari usually gives "Back Camera", the main 1×. To be confirmed by Michal's test 1 (the lens test in the shooting notes).
+  - **If it's wrong:** choose the device by label with `enumerateDevices()`.
+    - iPhone: prefer "Back Camera" over "Back Ultra Wide Camera" and the virtual "Dual Wide" / "Triple" devices.
+    - Android: usually "camera2 0".
+    - Labels only appear after permission is granted, so open once, pick, and reopen.
+- [x] **Remove the Netlify badge on the prod project** (`dragon-ar-prod`): turned off in the dashboard, 2026-11-30 (the connector can't change it).
 - [x] **Remove the Netlify badge** ("Powered by Netlify") from the deployed page — turned off in the Netlify dashboard, 2026-11-28.
 - [ ] **⭐ 1. Frame rate on the shooting phone (iPhone 11) → v6.** Deployed for testing; not committed yet.
   - **The problem:** a screen recording of v4 in Safari showed about 32 fps, with freezes of 70–170 ms.
