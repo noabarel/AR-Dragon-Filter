@@ -723,7 +723,7 @@
 
     const D = {
       x: -W * 0.3, y: H * 0.25, vx: 0, vy: 0, ax: 0, ay: 0,
-      yaw: 0, pitch: 0, roll: 0, bob: 0, ease: 0, attackSide: 0, yawV: 0, pitchV: 0, rollV: 0,
+      yaw: 0, pitch: 0, roll: 0, bob: 0, ease: 0, attackSide: 0, yawV: 0, pitchV: 0, rollV: 0, apath: null,
       state: 'WANDER', timer: 0, stops: 0, orbit: 1,
       tx: 0, ty: 0, path: null, u: 1, cross: 0, attackT: 0, stalled: 0, wantX: 1, wantY: 0,
     };
@@ -825,6 +825,47 @@
       return D.u >= 1 ? Math.hypot(D.tx - D.x, D.ty - D.y) : Infinity;
     }
 
+    // ── The approach into an attack: a planned arc, not a straight pull ──
+    // The firing spot is beside the face and about level with it, so the dragon usually has to move
+    // out or down to reach it (it was above the head, or on the other side). Pulled straight there
+    // with the firing pose already on, it flew tail-first; and with the leftover momentum the line
+    // sagged like a landing. Now it flies a quadratic Bézier like the ordinary hops:
+    //  - the control point sits out beyond the spot (away from the face) and above both ends, so
+    //    the arc bulges upward and its last stretch heads in toward the face;
+    //  - the dragon flies it nose first and turns into the firing profile over the last part of it
+    //    (see the facing code), arriving already headed at the face.
+    // The arc is kept relative to the firing spot, which follows the head as it moves.
+    function planApproach(a) {
+      const p0 = { x: D.x, y: D.y };
+      const dir = Math.sign(head.x - a.x) || 1;                   // from the spot toward the face
+      const chord = Math.hypot(a.x - p0.x, a.y - p0.y) || 1;
+      const beyond = (p0.x - a.x) * -dir;                         // how far out past the spot it already is
+      const want = Math.max(0.3 * chord, 0.5 * beyond) + 0.05 * U();
+      const sr = safeRect();
+      // room out past the spot before the screen-edge limit; with little room (the spot is near an
+      // edge) the arc bulges higher instead of outward, so it doesn't swing out to the edge and back
+      const room = Math.max(0, dir > 0 ? a.x - sr.l : sr.r - a.x);
+      const out = Math.min(want, 0.6 * room);
+      const lift = 0.2 * chord + 0.5 * (want - out);
+      const c = { x: a.x - dir * out, y: clamp(Math.max(p0.y, a.y) + lift, sr.b, sr.t) };
+      D.apath = { p0, off: { x: c.x - a.x, y: c.y - a.y }, side: D.attackSide, u: 0, dir };
+    }
+
+    // Like followPath(): chase a point a little ahead on the arc; returns the distance to the spot
+    // once on the last stretch, Infinity before.
+    function followApproach(a, maxSpeed, dt) {
+      const P = D.apath, sr = safeRect(), look = LOOKAHEAD * U();
+      const c = { x: a.x + P.off.x, y: a.y + P.off.y };
+      const at = (t) => {
+        const k0 = (1 - t) * (1 - t), k1 = 2 * (1 - t) * t, k2 = t * t;
+        return { x: clamp(k0 * P.p0.x + k1 * c.x + k2 * a.x, sr.l, sr.r), y: clamp(k0 * P.p0.y + k1 * c.y + k2 * a.y, sr.b, sr.t) };
+      };
+      let q = at(P.u);
+      while (P.u < 1 && Math.hypot(q.x - D.x, q.y - D.y) < look) { P.u = Math.min(1, P.u + 0.01); q = at(P.u); }
+      steer(q.x, q.y, maxSpeed, dt, P.u < 1);
+      return P.u >= 1 ? Math.hypot(a.x - D.x, a.y - D.y) : Infinity;
+    }
+
     // Fly toward (tx,ty) with momentum: limited acceleration, slows down on arrival.
     function steer(tx, ty, maxSpeed, dt, cruising = false) {
       const dx = tx - D.x, dy = ty - D.y, dist = Math.hypot(dx, dy);
@@ -867,12 +908,16 @@
       // The side is chosen once per attack and kept (D.attackSide). Until v5 it was re-chosen on
       // every frame: near a screen edge both sides are squeezed about equally, so the pick flipped
       // with each pose update and the firing pose flipped with it (yaw ±FIRE_YAW) — the reported
-      // left–right jitter while it "parks" to fire. Now it may switch only while approaching, and
-      // only to a side that's clearly roomier; during the freeze and the breath it's locked.
-      const sideNow = D.attackSide || Math.sign(ux) || 1;
+      // left–right jitter while it "parks" to fire.
+      // Chosen once, when the attack starts (D.attackSide is reset to 0 there), and then kept.
+      // (It used to be allowed to switch during the approach; with the approach arc the dragon's
+      // on-screen width changes as it turns, which moved the edge limit, which flipped the roomier
+      // side, which re-planned the arc — a loop that never arrived.)
+      if (D.attackSide) return place(D.attackSide);
+      const sideNow = Math.sign(ux) || 1;
       const here = place(sideNow);
       let pick = here, side = sideNow;
-      if (D.state === 'APPROACH' && squeezed(here) > 0.15 * d) {
+      if (squeezed(here) > 0.15 * d) {
         const there = place(-sideNow);
         if (squeezed(there) < squeezed(here) - 0.1 * d) { pick = there; side = -sideNow; }
       }
@@ -958,6 +1003,7 @@
           if (CFG.ATTACK_DIRECT && attackNext && left < 0.12 * u) {
             D.stops = 0;
             D.attackSide = 0;
+            D.apath = null;
             D.state = 'APPROACH';
           } else if (left < ARRIVE * u) {
             D.state = 'HOVER';
@@ -974,6 +1020,7 @@
             if (face && CFG.ATTACKS_ENABLED && !crowded && D.stops >= CFG.ATTACK_EVERY) {
               D.stops = 0;
               D.attackSide = 0;
+              D.apath = null;
               D.state = 'APPROACH';
             } else {
               nextSpot(face);
@@ -985,7 +1032,9 @@
         case 'APPROACH': {
           const a = attackSpot();
           D.tx = a.x; D.ty = a.y;
-          if (steer(a.x, a.y, speed * 1.3, dt) < ARRIVE * u) startAttack();
+          // (re)plan when the approach starts, or if the firing side changed on the way
+          if (!D.apath || D.apath.side !== D.attackSide) planApproach(a);
+          if (followApproach(a, speed * 1.3, dt) < ARRIVE * u) startAttack();
           break;
         }
         case 'WINDUP': { // the freeze: FireBreath frames 0 → FIRE_SPAWN_T (rear back, jaw opens)
@@ -1038,10 +1087,19 @@
 
       const arrival = arrivalPose(face);
       let ease;
-      // APPROACH too: the attack spot is close, so it turns from where it is straight into the
-      // firing pose. (Until v5 the easing restarted near 0 here, so the pose detoured through the
-      // flight pose — a vertical heading = front view, nose at AIM_PITCH — and back: the jump.)
-      if (D.state === 'HOVER' || D.state === 'APPROACH' || D.state === 'WINDUP' || D.state === 'BREATH') ease = 1;
+      // APPROACH: nose first along the arc, turning into the firing profile over its last ~60%
+      // (eased). The arc's last stretch already heads in toward the face, so the flight pose there
+      // is close to the firing pose — no snap at the end; and D.ease is smoothed (below), so the
+      // start doesn't jump either. Until the arc (v6, 2026-12-05) the firing pose came on at once
+      // and the dragon flew tail-first whenever the spot was out past it.
+      if (D.state === 'APPROACH') {
+        const pu = D.apath ? D.apath.u : 1;
+        // ...and only while it is actually heading in: moving away from the face it keeps facing the
+        // way it flies (never tail-first); flying straight up/down half; heading in, all of it
+        const dir = D.apath ? D.apath.dir : 1;
+        const inward = clamp(0.5 + (D.vx * dir) / Math.max(Math.hypot(D.vx, D.vy), 0.15 * speed), 0, 1);
+        ease = Math.pow(clamp((pu - 0.4) / 0.6, 0, 1), 2) * inward;
+      } else if (D.state === 'HOVER' || D.state === 'WINDUP' || D.state === 'BREATH') ease = 1;
       else {
         // 0 at ROTATE_LEAD from the spot → 1 where it counts as arrived
         const arrive = ARRIVE * u, lead = Math.max(CFG.ROTATE_LEAD * u, arrive + 1);
