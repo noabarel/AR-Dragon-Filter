@@ -364,12 +364,13 @@
       ROTATE_LEAD:      0.3,   // × U — how far before the spot it starts turning into the pose it will hold there
       ROTATE_EASE:      3,     // shape of that turn: 1 = even, 3 = cubic (barely turns at first, most of it near the spot)
       BANK:             0.5,   // lean into turns
-      // alive — 0 on any of these = the behaviour before step 3
-      ARRIVE_GLIDE:     0.7,   // brakes later and softer, glides into a spot, a little past it and back (0 = brakes evenly to a stop; 0.7 ≈ 10% of the dragon past it)
-      FLAP_LIFT:        0.5,   // the body rises a little on every wing downstroke (timed to the Fly clip)
-      DRIFT:            0.5,   // slow, irregular drift in position and angle — it never hangs perfectly still
-      FLAP_PACE:        0.5,   // wing-beat rate follows the effort: faster climbing/speeding up, slower diving/gliding
-      SKIP_HOVER:       0.3,   // chance to fly on through a (non-attack) stop without hovering
+      // alive — 0 on any of these = the behaviour before step 3. After Noa's look (2026-12-05) only FLAP_LIFT
+      // stays on; the others caused small jumps and are off (still tunable in the panel)
+      ARRIVE_GLIDE:     0,     // brakes later and softer, glides into a spot, a little past it and back (0 = brakes evenly to a stop; 0.7 ≈ 10% of the dragon past it)
+      FLAP_LIFT:        1.2,   // the body rises a little on every wing downstroke (timed to the Fly clip); 1.2 ≈ ±7% of the dragon
+      DRIFT:            0,     // slow, irregular drift in position and angle — it never hangs perfectly still
+      FLAP_PACE:        0,     // wing-beat rate follows the effort: faster climbing/speeding up, slower diving/gliding
+      SKIP_HOVER:       0,     // chance to fly on through a (non-attack) stop without hovering
       TURN_WEIGHT:      0.5,   // 0 = turns glide straight into place (v5); higher = a heavier body: turns build up,
                                // swing a little past the target and settle back (yaw, pitch and bank)
       PITCH_OFFSET:     0,     // ° constant nose tilt on top
