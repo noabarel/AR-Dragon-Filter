@@ -51,6 +51,8 @@ The live filter is now used on set for shots where the iPhone is visible in hand
   - [ ] The dragon seen from behind (`CROSS_YAW` > 90) and at steep nose tilt (`AIM_PITCH`).
   - [ ] Fire load on the phone (~50 fireballs plus glows), and the mouth light strength (`MOUTH_LIGHT_GAIN`) against the camera.
 - [ ] **Animation smoothness ("more alive") — #2 in the order of work:** see the list of ideas in the 2026-11-28 session (breathing tied to wing beats, varied speed, springy turns with overshoot, flap rate by state, irregular hovering). Add them as an "ALIVE" slider group, where 0 = v5 behaviour.
+  - [x] **Step 2, weighted turns (2026-12-05):** `TURN_WEIGHT` 0.5. Yaw, pitch and bank now turn on a damped spring (`turnToward()`), with about 4% overshoot; 0 = v5.
+  - [x] **Prod updated with the faster version (2026-12-05).**
   - [x] **Faster version (2026-12-05):** new defaults plus `WINDUP_SPEED` and `ATTACK_DIRECT`. Old and new values are in DEBUG.md → v6.
   - [x] **The jump before firing (confirmed in the iPad video, 2026-11-28) — fixed in v6, 2026-12-05:** it's at **HOVER → APPROACH**, not WANDER → HOVER (that one is smooth).
     - **What it looks like:** the dragon hovers almost in profile. Within 2–3 frames (~70 ms) it snaps to facing the camera with its nose down, and it starts moving at once. Then it turns back into profile to fire.

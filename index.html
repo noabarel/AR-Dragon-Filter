@@ -364,6 +364,8 @@
       ROTATE_LEAD:      0.3,   // × U — how far before the spot it starts turning into the pose it will hold there
       ROTATE_EASE:      3,     // shape of that turn: 1 = even, 3 = cubic (barely turns at first, most of it near the spot)
       BANK:             0.5,   // lean into turns
+      TURN_WEIGHT:      0.5,   // 0 = turns glide straight into place (v5); higher = a heavier body: turns build up,
+                               // swing a little past the target and settle back (yaw, pitch and bank)
       PITCH_OFFSET:     0,     // ° constant nose tilt on top
 
       // look
@@ -714,7 +716,7 @@
 
     const D = {
       x: -W * 0.3, y: H * 0.25, vx: 0, vy: 0, ax: 0, ay: 0,
-      yaw: 0, pitch: 0, roll: 0, bob: 0, ease: 0, attackSide: 0,
+      yaw: 0, pitch: 0, roll: 0, bob: 0, ease: 0, attackSide: 0, yawV: 0, pitchV: 0, rollV: 0,
       state: 'WANDER', timer: 0, stops: 0, orbit: 1,
       tx: 0, ty: 0, path: null, u: 1, cross: 0, attackT: 0, stalled: 0, wantX: 1, wantY: 0,
     };
@@ -899,6 +901,24 @@
       D.state = 'WANDER';
     }
 
+    // Rotation toward a target angle. TURN_WEIGHT 0: plain exponential easing at `rate` (v5).
+    // Above 0: a damped spring — it speeds up into the turn, swings a little past the target and
+    // settles back, like a heavy body. Heavier = softer spring + less damping (more overshoot):
+    // weight 0.5 ≈ 5% past the target, weight 1 ≈ 25%. Its speed is kept in D[key + 'V'].
+    function turnToward(key, target, rate, dt) {
+      const w = CFG.TURN_WEIGHT, vk = key + 'V';
+      if (w <= 0) { D[key] += (target - D[key]) * smooth(rate, dt); D[vk] = 0; return; }
+      const omega = rate * (2 - 0.8 * w);   // natural frequency (rad/s): ≈ as quick as the easing at w = 0
+      const zeta = 1 - 0.6 * w;             // damping: 1 = no overshoot, 0.4 ≈ 25%
+      // semi-implicit Euler, sub-stepped so a slow frame can't blow it up
+      const n = Math.max(1, Math.ceil(dt / (1 / 120)));
+      const h = dt / n;
+      for (let i = 0; i < n; i++) {
+        D[vk] += (omega * omega * (target - D[key]) - 2 * zeta * omega * D[vk]) * h;
+        D[key] += D[vk] * h;
+      }
+    }
+
     function simulate(dt, now) {
       simTime += dt;
       const face = faceSeen(now);
@@ -1033,20 +1053,20 @@
         const crossYaw = dir * Math.max(CFG.CROSS_YAW, Math.abs(yawT));
         yawT = yawT * (1 - D.cross) + crossYaw * D.cross;
       }
-      D.yaw += (yawT - D.yaw) * smooth(5, dt);
+      turnToward('yaw', yawT, 5, dt);
       pitchT = clamp(pitchT, -CFG.AIM_PITCH, CFG.AIM_PITCH);
-      D.pitch += (pitchT - D.pitch) * smooth(4, dt);
+      turnToward('pitch', pitchT, 4, dt);
 
       // Lean into turns (screen plane; + = counter-clockwise, like the turn).
       const lat = (D.vx * D.ay - D.vy * D.ax) / Math.max(sp, 20);
       const rollT = clamp(lat / (u * 1.2), -1, 1) * CFG.BANK * 40;
-      D.roll += (rollT - D.roll) * smooth(4, dt);
+      turnToward('roll', rollT, 4, dt);
 
       // a little bob while hovering, eased in and out
       D.bob += ((D.state === 'HOVER' ? 1 : 0) - D.bob) * smooth(3, dt);
 
       // if a number ever goes bad, recover instead of carrying NaN forever
-      for (const k of ['x', 'y', 'vx', 'vy', 'ax', 'ay', 'yaw', 'pitch', 'roll', 'bob', 'cross', 'ease']) {
+      for (const k of ['x', 'y', 'vx', 'vy', 'ax', 'ay', 'yaw', 'pitch', 'roll', 'bob', 'cross', 'ease', 'yawV', 'pitchV', 'rollV']) {
         if (!Number.isFinite(D[k])) { console.warn('dragon: reset non-finite', k); D[k] = 0; }
       }
 
@@ -1427,6 +1447,7 @@
       { key: 'ROTATE_LEAD',     group: 'כיווניות',   label: 'ROTATE_LEAD — מאיזה מרחק מהיעד מתחיל להסתובב לתנוחה שלו שם (× מסך)', min: 0, max: 1, step: 0.01 },
       { key: 'ROTATE_EASE',     group: 'כיווניות',   label: 'ROTATE_EASE — עקומת הסיבוב: 1 = אחיד, 3 = קובי (כמעט לא בהתחלה, רובו ממש לפני היעד)', min: 1, max: 5, step: 0.1 },
       { key: 'BANK',            group: 'כיווניות',   label: 'BANK — כמה הוא נוטה לתוך פניות',                         min: 0,   max: 1,   step: 0.05 },
+      { key: 'TURN_WEIGHT',     group: 'כיווניות',   label: 'TURN_WEIGHT — משקל בסיבובים: 0 = נצמד ליעד (v5), גבוה = גוף כבד שעובר קצת מעבר ליעד וחוזר', min: 0, max: 1, step: 0.05 },
       { key: 'PITCH_OFFSET',    group: 'כיווניות',   label: 'PITCH_OFFSET — הטיית אף קבועה (°)',                       min: -30, max: 30,  step: 1    },
 
       { key: 'ENV_INTENSITY',   group: 'מראה',       label: 'ENV_INTENSITY — תאורת סביבה/השתקפויות על המודל',         min: 0,   max: 2,   step: 0.05 },
