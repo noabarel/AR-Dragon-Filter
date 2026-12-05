@@ -24,7 +24,7 @@ The film uses both versions of the dragon, each for a different kind of shot.
 - **Git:** a local repository, branch `main`. It holds code, docs and direction data only.
   - Video, plates, renders, `.blend` files and the animator's source project (`DragoNoa/`) stay out of git. See `.gitignore`.
 - **Versions = git commits with tags:**
-  - **Live filter:** the live filter lives at the repo root (`index.html` plus `3DAssets/dragon_animated/dragon_animated.glb`). Versions are tagged `filter-v1`, `filter-v2`, `filter-v3`, `filter-v3.1`, `filter-v4` and `filter-v5`.
+  - **Live filter:** the live filter lives at the repo root (`index.html` plus `3DAssets/dragon_animated/dragon_animated.glb`). Versions are tagged `filter-v1`, `filter-v2`, `filter-v3`, `filter-v3.1`, `filter-v4`, `filter-v5` and `filter-v6`.
   - **Post pipeline:** versions are tagged `post-v1` through `post-v5.2`.
   - **New version:** edit the files in place, commit, and tag it once it's approved.
   - **Retired folders:** the old per-version folders (`netify Deploy…`, `Post Production Route/versions/`) are no longer used and are gitignored. They are kept on disk only for their renders and `.blend` files.
