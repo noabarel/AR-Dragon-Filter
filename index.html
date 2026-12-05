@@ -608,6 +608,7 @@
     const qRestInv = new THREE.Quaternion(); // inverse of the head's rest orientation (model space)
     let holderScale = 1;           // model (Blender) units → dragonGroup units
     let flapCurve = null;          // the Fly clip's wing-tip height over one cycle, −1…1 (for FLAP_LIFT)
+    let fireFlapCurve = null;      // the same wing tip over the whole FireBreath clip, on Fly's scale
     const modelMaterials = [];
     const skinnedMeshes = [];      // their animated vertices give the dragon's exact on-screen outline
 
@@ -663,6 +664,19 @@
             const y = ys[best], mid = (Math.max(...y) + Math.min(...y)) / 2;
             flapCurve = Array.from(y, (v) => (v - mid) / (range / 2));
             flapCurve.bone = bones[best].name;
+            // the wings keep beating through FireBreath too (same rhythm, ~85% of the swing): the same
+            // wing tip over that whole clip, on Fly's scale, so the lift carries on through a breath
+            if (fireClip) {
+              const fa = mixer.clipAction(fireClip), M = 96;
+              fa.play();
+              fireFlapCurve = new Array(M + 1);
+              for (let i = 0; i <= M; i++) {
+                mixer.setTime(fireClip.duration * i / M);
+                modelRoot.updateMatrixWorld(true);
+                fireFlapCurve[i] = (bones[best].getWorldPosition(p).y - mid) / (range / 2);
+              }
+              fa.stop();
+            }
           }
         }
         const center = box.getCenter(new THREE.Vector3());
@@ -1101,13 +1115,27 @@
       D.bob += ((D.state === 'HOVER' ? 1 : 0) - D.bob) * smooth(3, dt);
 
       // FLAP_LIFT: the body rides each wing beat — highest just after the wing tip is lowest (the
-      // downstroke's push), from the curve measured on the Fly clip at load. Fades out with Fly's weight.
+      // downstroke's push), from the curves measured at load: Fly (looping) and FireBreath (once).
+      // Each clip's share follows its weight, so the crossfade into and out of an attack blends them.
+      // The lag is 0.1 of a wing cycle (Fly's period; FireBreath beats at the same rhythm).
+      // Fly plays all the time (only its weight changes), so its weight is reliable; FireBreath's isn't
+      // on the frame it starts (a freshly started action reports 1 until the mixer runs it — that read
+      // as both clips at full weight, a one-frame lift spike). In the crossfade they're complementary.
+      let wing = 0;
+      const flyW = flyAction ? flyAction.getEffectiveWeight() : 0;
       if (flapCurve && flyAction) {
         const n = flapCurve.length, ph = flyAction.time / flyAction.getClip().duration - 0.1;
         const f = ((ph % 1) + 1) % 1 * n, i0 = Math.floor(f) % n, i1 = (i0 + 1) % n;
-        const wing = flapCurve[i0] + (flapCurve[i1] - flapCurve[i0]) * (f - Math.floor(f));
-        D.lift = -wing * CFG.FLAP_LIFT * 0.06 * dragonSize() * flyAction.getEffectiveWeight(); // 0.5 ≈ 3% of the dragon
-      } else D.lift = 0;
+        wing += (flapCurve[i0] + (flapCurve[i1] - flapCurve[i0]) * (f - Math.floor(f))) * flyW;
+      }
+      if (fireFlapCurve && fireAction && fireAction.isScheduled()) {
+        const lag = 0.1 * (flyAction ? flyAction.getClip().duration : 1.33);
+        const m = fireFlapCurve.length - 1, dur = fireAction.getClip().duration;
+        const f = clamp((fireAction.time - lag) / dur, 0, 1) * m, i0 = Math.min(m - 1, Math.floor(f));
+        wing += (fireFlapCurve[i0] + (fireFlapCurve[i0 + 1] - fireFlapCurve[i0]) * (f - i0)) * (1 - flyW);
+      }
+      // a light smoothing (~40 ms) on top, against any other one-frame jump; small next to a ~1.3 s beat
+      D.lift += (-wing * CFG.FLAP_LIFT * 0.06 * dragonSize() - D.lift) * smooth(25, dt); // 1.2 ≈ ±7% of the dragon
 
       // if a number ever goes bad, recover instead of carrying NaN forever
       for (const k of ['x', 'y', 'vx', 'vy', 'ax', 'ay', 'yaw', 'pitch', 'roll', 'bob', 'cross', 'ease', 'yawV', 'pitchV', 'rollV', 'lift']) {
@@ -1986,7 +2014,7 @@
 
     // for testing from the console / automation: the readout's raw data and the loop's state
     // for testing from the console / automation: the simulation itself
-    window.__dragon = { D, get CFG() { return CFG; }, frame, handleResults, head, get flapCurve() { return flapCurve; }, get flyAction() { return flyAction; } };
+    window.__dragon = { D, get CFG() { return CFG; }, frame, handleResults, head, get flapCurve() { return flapCurve; }, get fireFlapCurve() { return fireFlapCurve; }, get flyAction() { return flyAction; } };
 
     window.__dragonPerf = {
       PERF, perfLog,
