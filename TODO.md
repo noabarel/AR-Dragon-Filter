@@ -31,7 +31,9 @@ The live filter is now used on set for shots where the iPhone is visible in hand
     - **iPad:** 55 → 60 fps.
   - [x] **Fixed a worker crash** on iOS browsers other than Safari ("Can't find variable: document").
   - [x] **Camera after leaving and returning to the app** (it froze once camera_utils was removed): `resumeCamera()`. Works on Android.
-  - [ ] **Waiting:** Michal's retest on the iPhone 11 in Safari, with the worker (maybe 2026-11-29). Check the RENDER, FREEZES and WORKER COMPUTE rows, and whether tracking jitters without the legacy `smoothLandmarks` (if so, adjust `TRACK_SMOOTH`).
+  - [x] **Michal's retest (2026-12-05), iPhone 11, worker:** 16 → **30 fps**, 0 freezes. Pose ran 7/s at about 119 ms (full model).
+  - [ ] **Next quick test:** `POSE_MODEL` lite, with Low Power Mode off. It decides the v6 model, and whether 30 fps is a ceiling.
+  - [ ] **Old note:** Check the RENDER, FREEZES and WORKER COMPUTE rows, and whether tracking jitters without the legacy `smoothLandmarks` (if so, adjust `TRACK_SMOOTH`).
   - [ ] **Then:** set the v6 defaults (worker on), commit, tag `filter-v6`.
 - [ ] **⭐ 2. Animation smoothness:** see "Animation smoothness" below.
 - [ ] **⭐ 3. UI layer (after 1 and 2):**

@@ -238,6 +238,10 @@ The shooting phone is an iPhone 11. A screen recording of v4 there showed about 
     - **Cause:** tasks-vision's `Oo()` decides by user agent whether OffscreenCanvas is usable. For iOS browsers other than Safari (e.g. Chrome: "CriOS", no "Version/NN") it falls back to `document.createElement('canvas')`.
     - **Fix:** the worker always passes `canvas: new OffscreenCanvas(1, 1)`. Verified with a spoofed Chrome-iOS user agent.
     - **Note:** use Safari for the home-screen app.
+  - **iPhone 11 (Michal), retest with the worker (2026-12-05):**
+    - **Render:** 16 fps → **30 fps**, 0 freezes (worst gap 34 ms), CPU 1.5 ms per frame.
+    - **Pose (full model):** 7/s, at 119 ms per call (106 ms of worker compute).
+    - **Low Power Mode was on** (yellow battery), which caps Safari at 30 fps. So 30 is likely that cap; it's now in the shooting checklist. Still to test: `POSE_MODEL` lite, with Low Power Mode off.
 - **Camera after returning from another app:** camera_utils used to restart the paused video on every frame, so dropping it froze the picture on return. `resumeCamera()` now handles this:
   - **When it runs:** on `visibilitychange`, `pageshow`, `focus`, a video `pause`, and a track's `ended`.
   - **What it does:** it plays the video again. If the system ended the camera track, it reopens the same camera.
