@@ -313,12 +313,12 @@
       EDGE_OVERHANG:    0.19,  // × dragon size — how far it may stick out past the screen edge (0 = fully inside)
 
       // flight
-      SPEED:            0.36,  // × U per second (v5: 0.26)
-      TURN:             1.4,   // max acceleration, × U per second² per unit — low = lazy curves, high = darting (v5: 1)
+      SPEED:            0.5,   // × U per second (v5: 0.26; first v6 try: 0.36)
+      TURN:             2,     // max acceleration, × U per second² per unit — low = lazy curves, high = darting (v5: 1; first v6 try: 1.4)
       CURVE:            0.35,  // how far the path to the next spot bows outward around the person (0 = straight)
       CROSS_SPEED:      1.8,   // speed multiplier while passing over the person
       HOVER_TIME:       0.5,   // s, average pause at each spot (v5: 0.8)
-      ANIM_SPEED:       1.0,   // Fly playback rate (v5: 0.75)
+      ANIM_SPEED:       1.15,  // Fly playback rate (v5: 0.75; first v6 try: 1) — flaps a bit faster to match the faster flight
       ANIM_XFADE:       0.33,  // s, Fly↔FireBreath crossfade
 
       // circling

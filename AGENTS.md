@@ -208,7 +208,8 @@ Reproduced in a headless simulation: during the freeze before a breath, yaw flip
 ### Faster attacks + the jump before firing (v6, 2026-12-05)
 
 Old and new values are tabled in [DEBUG.md](DEBUG.md) → "v6".
-- **New defaults:** `SPEED` 0.36, `TURN` 1.4, `HOVER_TIME` 0.5, `ANIM_SPEED` 1, `BREATH` 0.3.
+- **New defaults:** `SPEED` 0.5, `TURN` 2, `HOVER_TIME` 0.5, `ANIM_SPEED` 1.15, `BREATH` 0.3.
+  - The first v6 try was `SPEED` 0.36, `TURN` 1.4, `ANIM_SPEED` 1. Noa: "much better, but it should move much faster".
 - **New settings:**
   - `WINDUP_SPEED` 2: plays only the freeze before a breath faster.
   - `ATTACK_DIRECT` on: when a stop will be an attack, turn into APPROACH while still flying, from 0.12 U out, instead of braking into a hover.
