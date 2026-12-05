@@ -313,12 +313,12 @@
       EDGE_OVERHANG:    0.19,  // × dragon size — how far it may stick out past the screen edge (0 = fully inside)
 
       // flight
-      SPEED:            0.26,  // × U per second
-      TURN:             1,     // max acceleration, × U per second² per unit — low = lazy curves, high = darting
+      SPEED:            0.36,  // × U per second (v5: 0.26)
+      TURN:             1.4,   // max acceleration, × U per second² per unit — low = lazy curves, high = darting (v5: 1)
       CURVE:            0.35,  // how far the path to the next spot bows outward around the person (0 = straight)
       CROSS_SPEED:      1.8,   // speed multiplier while passing over the person
-      HOVER_TIME:       0.8,   // s, average pause at each spot
-      ANIM_SPEED:       0.75,  // Fly playback rate
+      HOVER_TIME:       0.5,   // s, average pause at each spot (v5: 0.8)
+      ANIM_SPEED:       1.0,   // Fly playback rate (v5: 0.75)
       ANIM_XFADE:       0.33,  // s, Fly↔FireBreath crossfade
 
       // circling
@@ -336,8 +336,10 @@
       FIRE_SPAWN_T:     26 / 96, // fraction of FireBreath where the freeze ends (frame 26 = jaw fully open)
       CLIP_FPS:         24,    // only used to show FIRE_SPAWN_T as a frame number
       FIRE_STOP_FRAME:  72,    // FireBreath frame where the breath ends (the fire starts at frame 24, as in the video)
-      BREATH:           0.5,   // s it stays after the breath ends, before flying on
+      BREATH:           0.3,   // s it stays after the breath ends, before flying on (v5: 0.5)
       FIRE_ANIM_SPEED:  1.0,   // FireBreath playback rate
+      WINDUP_SPEED:     2,     // extra speed of the freeze before the breath only (rear back, jaw opens) — 1 = v5, 2 = half the time
+      ATTACK_DIRECT:    true,  // fly straight into an attack instead of hovering first (v5: false)
 
       // fire — the animator's Blender balls (dragon_anim.py build_fire). Multipliers on the
       // video's values (1 = exactly the video), except D_EMISSION, which is the value itself.
@@ -712,7 +714,7 @@
 
     const D = {
       x: -W * 0.3, y: H * 0.25, vx: 0, vy: 0, ax: 0, ay: 0,
-      yaw: 0, pitch: 0, roll: 0, bob: 0,
+      yaw: 0, pitch: 0, roll: 0, bob: 0, ease: 0, attackSide: 0,
       state: 'WANDER', timer: 0, stops: 0, orbit: 1,
       tx: 0, ty: 0, path: null, u: 1, cross: 0, attackT: 0, stalled: 0, wantX: 1, wantY: 0,
     };
@@ -853,13 +855,20 @@
       const sr = safeRect();
       const place = (sx) => ({ x: clamp(head.x + sx * Math.abs(ux) * d, sr.l, sr.r), y: clamp(head.y + uy * d, sr.b, sr.t) });
       const squeezed = (p) => d - Math.hypot(p.x - head.x, p.y - head.y);
-      const sideNow = Math.sign(ux) || 1;
+      // The side is chosen once per attack and kept (D.attackSide). Until v5 it was re-chosen on
+      // every frame: near a screen edge both sides are squeezed about equally, so the pick flipped
+      // with each pose update and the firing pose flipped with it (yaw ±FIRE_YAW) — the reported
+      // left–right jitter while it "parks" to fire. Now it may switch only while approaching, and
+      // only to a side that's clearly roomier; during the freeze and the breath it's locked.
+      const sideNow = D.attackSide || Math.sign(ux) || 1;
       const here = place(sideNow);
-      if (squeezed(here) > 0.15 * d) {
+      let pick = here, side = sideNow;
+      if (D.state === 'APPROACH' && squeezed(here) > 0.15 * d) {
         const there = place(-sideNow);
-        if (squeezed(there) < squeezed(here)) return there;
+        if (squeezed(there) < squeezed(here) - 0.1 * d) { pick = there; side = -sideNow; }
       }
-      return here;
+      D.attackSide = side;
+      return pick;
     }
 
     // The pose it will hold once at the spot it's heading for (D.tx, D.ty) —
@@ -914,7 +923,16 @@
           // safety net: barely moving for a second while it should be flying — pick another spot
           D.stalled = Math.hypot(D.vx, D.vy) < 0.03 * u ? D.stalled + dt : 0;
           if (D.stalled > 1) { D.stalled = 0; nextSpot(face); }
-          if (followPath(speed * boost, dt) < ARRIVE * u) {
+          const left = followPath(speed * boost, dt);
+          // ATTACK_DIRECT: when this stop is going to be an attack, don't brake into a hover —
+          // turn into the approach while still flying (from where the arrival slow-down begins)
+          const attackNext = face && CFG.ATTACKS_ENABLED && D.stops + 1 >= CFG.ATTACK_EVERY
+            && gapAt(D.x, D.y) >= CFG.MIN_GAP * u;
+          if (CFG.ATTACK_DIRECT && attackNext && left < 0.12 * u) {
+            D.stops = 0;
+            D.attackSide = 0;
+            D.state = 'APPROACH';
+          } else if (left < ARRIVE * u) {
             D.state = 'HOVER';
             D.timer = CFG.HOVER_TIME * (0.5 + Math.random());
           }
@@ -928,6 +946,7 @@
             D.stops++;
             if (face && CFG.ATTACKS_ENABLED && !crowded && D.stops >= CFG.ATTACK_EVERY) {
               D.stops = 0;
+              D.attackSide = 0;
               D.state = 'APPROACH';
             } else {
               nextSpot(face);
@@ -946,7 +965,7 @@
           const a = attackSpot();
           D.tx = a.x; D.ty = a.y;
           steer(a.x, a.y, speed * 0.6, dt);
-          D.attackT += dt;
+          D.attackT += dt * CFG.WINDUP_SPEED; // before the model loads; after that the clip's own time counts
           if (fireClipTime() >= CFG.FIRE_SPAWN_T * fireClipDuration()) {
             D.state = 'BREATH';
             D.breathEnded = false;
@@ -992,15 +1011,21 @@
 
       const arrival = arrivalPose(face);
       let ease;
-      if (D.state === 'HOVER' || D.state === 'WINDUP' || D.state === 'BREATH') ease = 1;
+      // APPROACH too: the attack spot is close, so it turns from where it is straight into the
+      // firing pose. (Until v5 the easing restarted near 0 here, so the pose detoured through the
+      // flight pose — a vertical heading = front view, nose at AIM_PITCH — and back: the jump.)
+      if (D.state === 'HOVER' || D.state === 'APPROACH' || D.state === 'WINDUP' || D.state === 'BREATH') ease = 1;
       else {
         // 0 at ROTATE_LEAD from the spot → 1 where it counts as arrived
         const arrive = ARRIVE * u, lead = Math.max(CFG.ROTATE_LEAD * u, arrive + 1);
         const p = 1 - clamp((Math.hypot(D.tx - D.x, D.ty - D.y) - arrive) / (lead - arrive), 0, 1);
         ease = Math.pow(p, CFG.ROTATE_EASE);
       }
-      let yawT = flightYaw + (arrival.yaw - flightYaw) * ease;
-      let pitchT = flightPitch + (arrival.pitch - flightPitch) * ease;
+      // the blend weight itself eases too: a state change (arriving, starting or ending an attack)
+      // moves the target pose over ~¼ s instead of on one frame
+      D.ease += (ease - D.ease) * smooth(4, dt);
+      let yawT = flightYaw + (arrival.yaw - flightYaw) * D.ease;
+      let pitchT = flightPitch + (arrival.pitch - flightPitch) * D.ease;
 
       // crossing over the person: turn further, past side view, back toward the scene
       if (D.state !== 'WINDUP' && D.state !== 'BREATH') {
@@ -1021,12 +1046,13 @@
       D.bob += ((D.state === 'HOVER' ? 1 : 0) - D.bob) * smooth(3, dt);
 
       // if a number ever goes bad, recover instead of carrying NaN forever
-      for (const k of ['x', 'y', 'vx', 'vy', 'ax', 'ay', 'yaw', 'pitch', 'roll', 'bob', 'cross']) {
+      for (const k of ['x', 'y', 'vx', 'vy', 'ax', 'ay', 'yaw', 'pitch', 'roll', 'bob', 'cross', 'ease']) {
         if (!Number.isFinite(D[k])) { console.warn('dragon: reset non-finite', k); D[k] = 0; }
       }
 
       if (flyAction) flyAction.timeScale = CFG.ANIM_SPEED;
-      if (fireAction) fireAction.timeScale = CFG.FIRE_ANIM_SPEED;
+      // the freeze before the breath plays WINDUP_SPEED× faster; the breath itself at FIRE_ANIM_SPEED
+      if (fireAction) fireAction.timeScale = CFG.FIRE_ANIM_SPEED * (D.state === 'WINDUP' ? CFG.WINDUP_SPEED : 1);
     }
 
     function applyTransforms() {
@@ -1379,6 +1405,7 @@
       { key: 'FIRE_GAP',        group: 'התקפה',      label: 'FIRE_GAP — כמה קרוב לפנים הוא יורה (× מסך)',             min: 0,     max: 0.2, step: 0.01  },
       { key: 'FIRE_ANGLE',      group: 'התקפה',      label: 'FIRE_ANGLE — כמה מעל/מתחת לגובה הפנים מותר לירות (°)',  min: 0,     max: 60,  step: 1     },
       { key: 'BREATH',          group: 'התקפה',      label: 'BREATH — כמה זמן נשאר אחרי שהנשיפה נגמרת (שניות)',       min: 0,     max: 3,   step: 0.05  },
+      { key: 'WINDUP_SPEED',    group: 'התקפה',      label: 'WINDUP_SPEED — מהירות הקיפאון שלפני הנשיפה בלבד (1 = v5, 2 = חצי מהזמן)', min: 1, max: 6, step: 0.25 },
       { key: 'FIRE_ANIM_SPEED', group: 'התקפה',      label: 'FIRE_ANIM_SPEED — קצב אנימציית FireBreath (וגם של האש)', min: 0.1,   max: 3,   step: 0.05  },
 
       { key: 'D_RATE',          group: 'אש — כדורי בלנדר (× הסרטון)', label: 'D_RATE — כמה כדורים בכל פריים (1 = 7, כמו בסרטון)',       min: 0.1, max: 3, step: 0.05 },
@@ -1408,6 +1435,7 @@
     const TOGGLES = [
       { key: 'ATTACKS_ENABLED', label: 'ATTACKS_ENABLED — התקפות. כבוי = רק מסתובב (נוח לכיוון הסיבוב)' },
       { key: 'FIRE_BLOOM',      label: 'FIRE_BLOOM — הילה זוהרת סביב הכדורים הלבנים/צהובים (ה-Fog Glow מהסרטון). עוצמה: D_BLOOM' },
+      { key: 'ATTACK_DIRECT',   label: 'ATTACK_DIRECT — טס ישר להתקפה בלי לעצור ולרחף לפניה (כבוי = v5)' },
       { key: 'FAKE_UI',         label: 'FAKE_UI — שכבת ממשק אפליקציית המצלמה (של המעצב). בגרסת prod תמיד דלוקה' },
     ];
 
@@ -1888,6 +1916,9 @@
     }
 
     // for testing from the console / automation: the readout's raw data and the loop's state
+    // for testing from the console / automation: the simulation itself
+    window.__dragon = { D, get CFG() { return CFG; }, frame, handleResults, head };
+
     window.__dragonPerf = {
       PERF, perfLog,
       get poseBusy() { return poseBusy; }, get poseLoopOn() { return poseLoopOn; },

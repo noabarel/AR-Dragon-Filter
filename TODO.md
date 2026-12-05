@@ -51,7 +51,8 @@ The live filter is now used on set for shots where the iPhone is visible in hand
   - [ ] The dragon seen from behind (`CROSS_YAW` > 90) and at steep nose tilt (`AIM_PITCH`).
   - [ ] Fire load on the phone (~50 fireballs plus glows), and the mouth light strength (`MOUTH_LIGHT_GAIN`) against the camera.
 - [ ] **Animation smoothness ("more alive") — #2 in the order of work:** see the list of ideas in the 2026-11-28 session (breathing tied to wing beats, varied speed, springy turns with overshoot, flap rate by state, irregular hovering). Add them as an "ALIVE" slider group, where 0 = v5 behaviour.
-  - [ ] **The jump before firing (confirmed in the iPad video, 2026-11-28):** it's at **HOVER → APPROACH**, not WANDER → HOVER (that one is smooth).
+  - [x] **Faster version (2026-12-05):** new defaults plus `WINDUP_SPEED` and `ATTACK_DIRECT`. Old and new values are in DEBUG.md → v6.
+  - [x] **The jump before firing (confirmed in the iPad video, 2026-11-28) — fixed in v6, 2026-12-05:** it's at **HOVER → APPROACH**, not WANDER → HOVER (that one is smooth).
     - **What it looks like:** the dragon hovers almost in profile. Within 2–3 frames (~70 ms) it snaps to facing the camera with its nose down, and it starts moving at once. Then it turns back into profile to fire.
     - **Where in the video:** 3.35 s and 11.15 s of `ScreenRecording_11-28-2026_21-08-20_1.mov`.
     - **Cause:**
@@ -62,7 +63,7 @@ The live filter is now used on set for shots where the iPhone is visible in hand
       - Keep the pose continuous into APPROACH. The attack spot is close, so blend from the current pose straight to the fire pose (`FIRE_YAW`), not via the flight pose.
       - Ease the speed in instead of switching the target and max speed on one frame.
       - Rotations could use a spring (with a little overshoot) or a rate limit instead of plain exponential smoothing.
-- [ ] **Yaw jitter (left–right) when the dragon is parked:** waiting on screenshots of the case. Don't fix it blind.
+- [x] **Yaw jitter (left–right) when the dragon is parked:** reproduced in simulation and fixed (attack side locked per attack, v6). Confirm on the phone.
 - [ ] **Backup recording:** optionally record the filter's output on every take, so a clean file is available for fixes in post.
   - **Decided 2026-11-28:** the filter renders at the screen's rate (60) for the film camera. The recording is a separate output at exactly 25 fps, made to be usable in the edit as is, not just as a fallback.
   - **Frame rate:** record at a constant 25 fps to match the film.

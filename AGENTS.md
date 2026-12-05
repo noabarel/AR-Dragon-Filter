@@ -198,13 +198,24 @@ The preview goes onto the handheld phone in the film camera's shots (`A001_…`,
 - **The dragon from behind** (`CROSS_YAW` > 90) and at a steep nose tilt (`AIM_PITCH`): check them on the real model, not the placeholder box.
 - **Fire (v4) on the phone:** about 50 fireballs plus glows in flight. It should be light, but it hasn't been tested on a device. The mouth light strength (`MOUTH_LIGHT_GAIN`) was tuned by eye, so check it against the camera.
 
-### Yaw jitter (left–right) in some situations — waiting on screenshots
+### Yaw jitter (left–right) — found and fixed (v6, 2026-12-05)
 
-In some cases, while the dragon is "parked" at a point, its yaw was seen flipping left and right. The director will identify when it happens and send screenshots. **Don't guess at a fix before then.**
+Reproduced in a headless simulation: during the freeze before a breath, yaw flipped ~10° every few frames.
+- **Cause:** `attackSpot()` re-chose the side of the face on every frame. Near a screen edge both sides are about equally squeezed, so the pick flipped with each pose update, and the firing pose (±`FIRE_YAW`) flipped with it.
+- **Fix:** the side is chosen once per attack (`D.attackSide`). It may switch only during APPROACH, and only to a clearly roomier side; it's locked in WINDUP and BREATH.
+- Still to confirm on the phone.
 
-- **Suspects:** a horizontal sign that flips when the dragon is almost stationary, or exactly above or below the head (`Math.sign`).
-- **Already stabilized in v3.1:** the two most obvious sources. The motion direction is now velocity plus the desired direction, and the head side is measured from the target point.
-- That fix hasn't been verified against the reported case yet.
+### Faster attacks + the jump before firing (v6, 2026-12-05)
+
+Old and new values are tabled in [DEBUG.md](DEBUG.md) → "v6".
+- **New defaults:** `SPEED` 0.36, `TURN` 1.4, `HOVER_TIME` 0.5, `ANIM_SPEED` 1, `BREATH` 0.3.
+- **New settings:**
+  - `WINDUP_SPEED` 2: plays only the freeze before a breath faster.
+  - `ATTACK_DIRECT` on: when a stop will be an attack, turn into APPROACH while still flying, from 0.12 U out, instead of braking into a hover.
+- **The jump:** APPROACH now uses the arrival (firing) pose directly, with `ease` = 1. The blend weight `D.ease` is itself smoothed, so no state change moves the target pose in one frame.
+- **Simulated result:** arrival to fire 3.4–5.2 s → 1.75–2.45 s. Entering an attack, the yaw rate peaks at about 120°/s, against about 300°/s before, with no detour to the front view.
+- **Testing hook:** `window.__dragon` exposes `D`, `CFG`, `frame`, `handleResults` and `head`.
+  - With a viewport size set (a hidden pane has 0×0), feed synthetic landmarks and step `frame(1/60)`.
 
 ### Frame rate on the shooting phone (in progress, v6)
 
