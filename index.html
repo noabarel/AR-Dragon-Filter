@@ -132,15 +132,7 @@
       left: calc(10px + env(safe-area-inset-left));
       width: 290px;
       max-height: calc(100vh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-      /* dvh: the height actually visible — in Safari with its toolbar, 100vh runs past the bottom */
-      max-height: calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
       overflow-y: auto;
-      /* the panel takes touches so it scrolls (by finger and by mouse wheel); a tap on it doesn't
-         toggle the panel — the click handler ignores taps inside its rectangle */
-      pointer-events: auto;
-      touch-action: pan-y;
-      overscroll-behavior: contain;
-      -webkit-overflow-scrolling: touch;
       background: rgba(0, 0, 0, 0.75);
       border: 1px solid rgba(255, 255, 255, 0.15);
       border-radius: 6px;
@@ -150,6 +142,7 @@
       line-height: 1.55;
       padding: 10px;
       z-index: 5;
+      pointer-events: none;
       direction: ltr;
       text-align: left;
     }
@@ -371,9 +364,6 @@
       ROTATE_LEAD:      0.3,   // × U — how far before the spot it starts turning into the pose it will hold there
       ROTATE_EASE:      3,     // shape of that turn: 1 = even, 3 = cubic (barely turns at first, most of it near the spot)
       BANK:             0.5,   // lean into turns
-      // alive (step 3). Of the five motions tried on 2026-12-05 only this one stayed; the others
-      // (arrival glide, drift, flap pace, skipping stops) were removed after Noa's look.
-      FLAP_LIFT:        1.2,   // the body rises a little on every wing downstroke (timed to the Fly clip); 1.2 ≈ ±7% of the dragon; 0 = off
       TURN_WEIGHT:      0.5,   // 0 = turns glide straight into place (v5); higher = a heavier body: turns build up,
                                // swing a little past the target and settle back (yaw, pitch and bank)
       PITCH_OFFSET:     0,     // ° constant nose tilt on top
@@ -607,8 +597,6 @@
     let headBone = null;           // 'bone_5' — the breath follows its rotation
     const qRestInv = new THREE.Quaternion(); // inverse of the head's rest orientation (model space)
     let holderScale = 1;           // model (Blender) units → dragonGroup units
-    let flapCurve = null;          // the Fly clip's wing-tip height over one cycle, −1…1 (for FLAP_LIFT)
-    let fireFlapCurve = null;      // the same wing tip over the whole FireBreath clip, on Fly's scale
     const modelMaterials = [];
     const skinnedMeshes = [];      // their animated vertices give the dragon's exact on-screen outline
 
@@ -643,42 +631,6 @@
           action.stop();
         }
         if (box.isEmpty()) { modelRoot.updateMatrixWorld(true); box.setFromObject(modelRoot); }
-
-        // FLAP_LIFT calibration: the bone that travels furthest up and down over the Fly clip is a
-        // wing tip; its height over one cycle becomes flapCurve (−1 = lowest, 1 = highest)
-        if (flyClip) {
-          const a = mixer.clipAction(flyClip);
-          a.play();
-          const bones = [];
-          modelRoot.traverse((o) => { if (o.isBone) bones.push(o); });
-          const N = 48, ys = bones.map(() => new Float32Array(N)), p = new THREE.Vector3();
-          for (let i = 0; i < N; i++) {
-            mixer.setTime(flyClip.duration * i / N);
-            modelRoot.updateMatrixWorld(true);
-            bones.forEach((b, j) => { ys[j][i] = b.getWorldPosition(p).y; });
-          }
-          a.stop();
-          let best = -1, range = 0;
-          ys.forEach((y, j) => { const r = Math.max(...y) - Math.min(...y); if (r > range) { range = r; best = j; } });
-          if (best >= 0 && range > 0) {
-            const y = ys[best], mid = (Math.max(...y) + Math.min(...y)) / 2;
-            flapCurve = Array.from(y, (v) => (v - mid) / (range / 2));
-            flapCurve.bone = bones[best].name;
-            // the wings keep beating through FireBreath too (same rhythm, ~85% of the swing): the same
-            // wing tip over that whole clip, on Fly's scale, so the lift carries on through a breath
-            if (fireClip) {
-              const fa = mixer.clipAction(fireClip), M = 96;
-              fa.play();
-              fireFlapCurve = new Array(M + 1);
-              for (let i = 0; i <= M; i++) {
-                mixer.setTime(fireClip.duration * i / M);
-                modelRoot.updateMatrixWorld(true);
-                fireFlapCurve[i] = (bones[best].getWorldPosition(p).y - mid) / (range / 2);
-              }
-              fa.stop();
-            }
-          }
-        }
         const center = box.getCenter(new THREE.Vector3());
         const size   = box.getSize(new THREE.Vector3());
         modelRoot.position.copy(center).negate(); // the rig's origin is at ground level
@@ -765,7 +717,6 @@
     const D = {
       x: -W * 0.3, y: H * 0.25, vx: 0, vy: 0, ax: 0, ay: 0,
       yaw: 0, pitch: 0, roll: 0, bob: 0, ease: 0, attackSide: 0, yawV: 0, pitchV: 0, rollV: 0,
-      lift: 0,
       state: 'WANDER', timer: 0, stops: 0, orbit: 1,
       tx: 0, ty: 0, path: null, u: 1, cross: 0, attackT: 0, stalled: 0, wantX: 1, wantY: 0,
     };
@@ -1114,31 +1065,8 @@
       // a little bob while hovering, eased in and out
       D.bob += ((D.state === 'HOVER' ? 1 : 0) - D.bob) * smooth(3, dt);
 
-      // FLAP_LIFT: the body rides each wing beat — highest just after the wing tip is lowest (the
-      // downstroke's push), from the curves measured at load: Fly (looping) and FireBreath (once).
-      // Each clip's share follows its weight, so the crossfade into and out of an attack blends them.
-      // The lag is 0.1 of a wing cycle (Fly's period; FireBreath beats at the same rhythm).
-      // Fly plays all the time (only its weight changes), so its weight is reliable; FireBreath's isn't
-      // on the frame it starts (a freshly started action reports 1 until the mixer runs it — that read
-      // as both clips at full weight, a one-frame lift spike). In the crossfade they're complementary.
-      let wing = 0;
-      const flyW = flyAction ? flyAction.getEffectiveWeight() : 0;
-      if (flapCurve && flyAction) {
-        const n = flapCurve.length, ph = flyAction.time / flyAction.getClip().duration - 0.1;
-        const f = ((ph % 1) + 1) % 1 * n, i0 = Math.floor(f) % n, i1 = (i0 + 1) % n;
-        wing += (flapCurve[i0] + (flapCurve[i1] - flapCurve[i0]) * (f - Math.floor(f))) * flyW;
-      }
-      if (fireFlapCurve && fireAction && fireAction.isScheduled()) {
-        const lag = 0.1 * (flyAction ? flyAction.getClip().duration : 1.33);
-        const m = fireFlapCurve.length - 1, dur = fireAction.getClip().duration;
-        const f = clamp((fireAction.time - lag) / dur, 0, 1) * m, i0 = Math.min(m - 1, Math.floor(f));
-        wing += (fireFlapCurve[i0] + (fireFlapCurve[i0 + 1] - fireFlapCurve[i0]) * (f - i0)) * (1 - flyW);
-      }
-      // a light smoothing (~40 ms) on top, against any other one-frame jump; small next to a ~1.3 s beat
-      D.lift += (-wing * CFG.FLAP_LIFT * 0.06 * dragonSize() - D.lift) * smooth(25, dt); // 1.2 ≈ ±7% of the dragon
-
       // if a number ever goes bad, recover instead of carrying NaN forever
-      for (const k of ['x', 'y', 'vx', 'vy', 'ax', 'ay', 'yaw', 'pitch', 'roll', 'bob', 'cross', 'ease', 'yawV', 'pitchV', 'rollV', 'lift']) {
+      for (const k of ['x', 'y', 'vx', 'vy', 'ax', 'ay', 'yaw', 'pitch', 'roll', 'bob', 'cross', 'ease', 'yawV', 'pitchV', 'rollV']) {
         if (!Number.isFinite(D[k])) { console.warn('dragon: reset non-finite', k); D[k] = 0; }
       }
 
@@ -1150,9 +1078,7 @@
     function applyTransforms() {
       // the hover bob stays inside the edge limit too
       const sr = safeRect();
-      // + the wing-beat lift: visual only, the simulated position stays clean; kept inside the edge limit
-      const oy = D.bob * Math.sin(simTime * 3.2) * 0.008 * U() + D.lift;
-      dragonGroup.position.set(D.x, clamp(D.y + oy, sr.b, sr.t), 0);
+      dragonGroup.position.set(D.x, clamp(D.y + D.bob * Math.sin(simTime * 3.2) * 0.008 * U(), sr.b, sr.t), 0);
       dragonGroup.scale.setScalar(dragonSize());
       dragonGroup.rotation.z = D.roll * RAD;
       orientGroup.rotation.set((D.pitch + CFG.PITCH_OFFSET) * RAD, D.yaw * RAD, 0);
@@ -1524,8 +1450,6 @@
       { key: 'TURN_WEIGHT',     group: 'כיווניות',   label: 'TURN_WEIGHT — משקל בסיבובים: 0 = נצמד ליעד (v5), גבוה = גוף כבד שעובר קצת מעבר ליעד וחוזר', min: 0, max: 1, step: 0.05 },
       { key: 'PITCH_OFFSET',    group: 'כיווניות',   label: 'PITCH_OFFSET — הטיית אף קבועה (°)',                       min: -30, max: 30,  step: 1    },
 
-      { key: 'FLAP_LIFT',       group: 'ALIVE — תנועה חיה', label: 'FLAP_LIFT — הגוף מתרומם עם כל משיכת כנף (0 = כבוי)', min: 0, max: 2, step: 0.05 },
-
       { key: 'ENV_INTENSITY',   group: 'מראה',       label: 'ENV_INTENSITY — תאורת סביבה/השתקפויות על המודל',         min: 0,   max: 2,   step: 0.05 },
     ];
 
@@ -1757,8 +1681,8 @@
     // A tap anywhere on the screen toggles the panel too (no keyboard on a phone) —
     // except taps on the panel itself, or a drag that began there (a slider
     // released outside it), or while the camera picker covers the screen.
-    // The panel takes touches (so it can scroll); a tap or a scroll-drag that starts on it never
-    // toggles it. The rectangle check stays as a safety net for taps right at its edge.
+    // The panel is pointer-events:none apart from its controls, so a tap on its
+    // plain text lands on the canvas: check the panel's rectangle as well as the target.
     let pressStartedInPanel = false;
     const inPanel = (e) => {
       if (e.target.closest('#debug-panel')) return true;
@@ -2014,7 +1938,7 @@
 
     // for testing from the console / automation: the readout's raw data and the loop's state
     // for testing from the console / automation: the simulation itself
-    window.__dragon = { D, get CFG() { return CFG; }, frame, handleResults, head, get flapCurve() { return flapCurve; }, get fireFlapCurve() { return fireFlapCurve; }, get flyAction() { return flyAction; } };
+    window.__dragon = { D, get CFG() { return CFG; }, frame, handleResults, head };
 
     window.__dragonPerf = {
       PERF, perfLog,
