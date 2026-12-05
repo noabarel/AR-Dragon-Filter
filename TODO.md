@@ -52,7 +52,7 @@ The live filter is now used on set for shots where the iPhone is visible in hand
   - [ ] Fire load on the phone (~50 fireballs plus glows), and the mouth light strength (`MOUTH_LIGHT_GAIN`) against the camera.
 - [ ] **Animation smoothness ("more alive") — #2 in the order of work:** see the list of ideas in the 2026-11-28 session (breathing tied to wing beats, varied speed, springy turns with overshoot, flap rate by state, irregular hovering). Add them as an "ALIVE" slider group, where 0 = v5 behaviour.
   - [x] **Step 3, "alive" motion (2026-12-05), test site:** `ARRIVE_GLIDE` 0.7, `FLAP_LIFT` 0.5 (auto-calibrated to the Fly clip's wing tip), `DRIFT` 0.5, `FLAP_PACE` 0.5, `SKIP_HOVER` 0.3. Details in DEBUG.md.
-    - **Noa on the phone: "small jumps".** Back to before step 3, keeping only `FLAP_LIFT`, raised to 1.2. The other four sliders are set to 0; they stay in the panel.
+    - **Noa on the phone: "small jumps".** Back to before step 3, keeping only `FLAP_LIFT`, raised to 1.2. The other four were then removed from the code entirely; they're recoverable from commit `1ba6ff9`.
   - [x] **Step 2, weighted turns (2026-12-05):** `TURN_WEIGHT` 0.5. Yaw, pitch and bank now turn on a damped spring (`turnToward()`), with about 4% overshoot; 0 = v5.
   - [x] **Prod updated (2026-12-05):** the faster version, then weighted turns (`TURN_WEIGHT` 0.5) after Noa approved them on the test site.
   - [x] **Faster version (2026-12-05):** new defaults plus `WINDUP_SPEED` and `ATTACK_DIRECT`. Old and new values are in DEBUG.md → v6.

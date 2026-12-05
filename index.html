@@ -364,13 +364,9 @@
       ROTATE_LEAD:      0.3,   // × U — how far before the spot it starts turning into the pose it will hold there
       ROTATE_EASE:      3,     // shape of that turn: 1 = even, 3 = cubic (barely turns at first, most of it near the spot)
       BANK:             0.5,   // lean into turns
-      // alive — 0 on any of these = the behaviour before step 3. After Noa's look (2026-12-05) only FLAP_LIFT
-      // stays on; the others caused small jumps and are off (still tunable in the panel)
-      ARRIVE_GLIDE:     0,     // brakes later and softer, glides into a spot, a little past it and back (0 = brakes evenly to a stop; 0.7 ≈ 10% of the dragon past it)
-      FLAP_LIFT:        1.2,   // the body rises a little on every wing downstroke (timed to the Fly clip); 1.2 ≈ ±7% of the dragon
-      DRIFT:            0,     // slow, irregular drift in position and angle — it never hangs perfectly still
-      FLAP_PACE:        0,     // wing-beat rate follows the effort: faster climbing/speeding up, slower diving/gliding
-      SKIP_HOVER:       0,     // chance to fly on through a (non-attack) stop without hovering
+      // alive (step 3). Of the five motions tried on 2026-12-05 only this one stayed; the others
+      // (arrival glide, drift, flap pace, skipping stops) were removed after Noa's look.
+      FLAP_LIFT:        1.2,   // the body rises a little on every wing downstroke (timed to the Fly clip); 1.2 ≈ ±7% of the dragon; 0 = off
       TURN_WEIGHT:      0.5,   // 0 = turns glide straight into place (v5); higher = a heavier body: turns build up,
                                // swing a little past the target and settle back (yaw, pitch and bank)
       PITCH_OFFSET:     0,     // ° constant nose tilt on top
@@ -748,7 +744,7 @@
     const D = {
       x: -W * 0.3, y: H * 0.25, vx: 0, vy: 0, ax: 0, ay: 0,
       yaw: 0, pitch: 0, roll: 0, bob: 0, ease: 0, attackSide: 0, yawV: 0, pitchV: 0, rollV: 0,
-      lift: 0, pace: 0, drift: { x: 0, y: 0, yaw: 0, pitch: 0, roll: 0 },
+      lift: 0,
       state: 'WANDER', timer: 0, stops: 0, orbit: 1,
       tx: 0, ty: 0, path: null, u: 1, cross: 0, attackT: 0, stalled: 0, wantX: 1, wantY: 0,
     };
@@ -846,22 +842,18 @@
       const carrot = (u) => { const q = bez(u); return { x: clamp(q.x, sr.l, sr.r), y: clamp(q.y, sr.b, sr.t) }; };
       let q = carrot(D.u);
       while (D.u < 1 && Math.hypot(q.x - D.x, q.y - D.y) < look) { D.u = Math.min(1, D.u + 0.01); q = carrot(D.u); }
-      steer(q.x, q.y, maxSpeed, dt, D.u < 1, true);
+      steer(q.x, q.y, maxSpeed, dt, D.u < 1);
       return D.u >= 1 ? Math.hypot(D.tx - D.x, D.ty - D.y) : Infinity;
     }
 
     // Fly toward (tx,ty) with momentum: limited acceleration, slows down on arrival.
-    // `glide` (arriving at a spot, and hovering there): ARRIVE_GLIDE brakes later and with less grip,
-    // so momentum carries it a little past the spot and it swings back — a glide in, not an even stop.
-    function steer(tx, ty, maxSpeed, dt, cruising = false, glide = false) {
+    function steer(tx, ty, maxSpeed, dt, cruising = false) {
       const dx = tx - D.x, dy = ty - D.y, dist = Math.hypot(dx, dy);
-      const g = glide ? CFG.ARRIVE_GLIDE : 0;
-      const brake = 0.12 * U() * (1 - 0.6 * g);
-      const sp = cruising ? maxSpeed : maxSpeed * Math.min(1, dist / brake);
+      const sp = cruising ? maxSpeed : maxSpeed * Math.min(1, dist / (0.12 * U()));
       if (dist > 1) { D.wantX = dx / dist; D.wantY = dy / dist; }
       let ax = (dist > 0 ? dx / dist * sp : 0) - D.vx;
       let ay = (dist > 0 ? dy / dist * sp : 0) - D.vy;
-      const maxA = CFG.TURN * U() * dt * (1 - 0.75 * g), a = Math.hypot(ax, ay);
+      const maxA = CFG.TURN * U() * dt, a = Math.hypot(ax, ay);
       if (a > maxA) { ax *= maxA / a; ay *= maxA / a; }
       D.vx += ax;
       D.vy += ay;
@@ -989,18 +981,13 @@
             D.attackSide = 0;
             D.state = 'APPROACH';
           } else if (left < ARRIVE * u) {
-            if (!attackNext && Math.random() < CFG.SKIP_HOVER) {
-              D.stops++;            // SKIP_HOVER: counts as a stop, but flies straight on
-              nextSpot(face);
-            } else {
-              D.state = 'HOVER';
-              D.timer = CFG.HOVER_TIME * (0.5 + Math.random());
-            }
+            D.state = 'HOVER';
+            D.timer = CFG.HOVER_TIME * (0.5 + Math.random());
           }
           break;
         }
         case 'HOVER': {
-          steer(D.tx, D.ty, speed * 0.5, dt, false, true);
+          steer(D.tx, D.ty, speed * 0.5, dt);
           D.timer -= dt;
           const crowded = face && gapAt(D.x, D.y) < CFG.MIN_GAP * u;
           if (D.timer <= 0 || crowded) {
@@ -1115,28 +1102,12 @@
         D.lift = -wing * CFG.FLAP_LIFT * 0.06 * dragonSize() * flyAction.getEffectiveWeight(); // 0.5 ≈ 3% of the dragon
       } else D.lift = 0;
 
-      // DRIFT: slow sums of sines at unrelated frequencies — never repeats visibly, never still
-      const dA = CFG.DRIFT, t = simTime, dS = 0.08 * dragonSize(); // 0.5 ≈ 4% of the dragon
-      D.drift.x = dA * dS * (0.6 * Math.sin(0.53 * t + 1.3) + 0.4 * Math.sin(1.27 * t + 0.4));
-      D.drift.y = dA * dS * (0.6 * Math.sin(0.71 * t + 2.1) + 0.4 * Math.sin(1.61 * t + 4.2));
-      D.drift.yaw = dA * 6 * (0.6 * Math.sin(0.37 * t + 0.7) + 0.4 * Math.sin(0.97 * t + 2.9));
-      D.drift.pitch = dA * 4 * (0.6 * Math.sin(0.43 * t + 3.3) + 0.4 * Math.sin(1.13 * t + 1.1));
-      D.drift.roll = dA * 5 * (0.6 * Math.sin(0.59 * t + 5.1) + 0.4 * Math.sin(1.41 * t + 0.2));
-
-      // FLAP_PACE: flap faster when climbing or speeding up, slower when diving or easing off;
-      // hovering keeps flapping (it has to hold itself up)
-      const up = D.vy / Math.max(speed, 1);
-      const push = sp > 1 ? (D.vx * D.ax + D.vy * D.ay) / (sp * Math.max(CFG.TURN, 0.1) * u) : 0;
-      let paceT = clamp(0.6 * up + 0.5 * push, -0.6, 0.8);
-      if (D.state === 'HOVER') paceT = Math.max(paceT, 0.15);
-      D.pace += (paceT - D.pace) * smooth(3, dt);
-
       // if a number ever goes bad, recover instead of carrying NaN forever
-      for (const k of ['x', 'y', 'vx', 'vy', 'ax', 'ay', 'yaw', 'pitch', 'roll', 'bob', 'cross', 'ease', 'yawV', 'pitchV', 'rollV', 'lift', 'pace']) {
+      for (const k of ['x', 'y', 'vx', 'vy', 'ax', 'ay', 'yaw', 'pitch', 'roll', 'bob', 'cross', 'ease', 'yawV', 'pitchV', 'rollV', 'lift']) {
         if (!Number.isFinite(D[k])) { console.warn('dragon: reset non-finite', k); D[k] = 0; }
       }
 
-      if (flyAction) flyAction.timeScale = CFG.ANIM_SPEED * Math.max(0.3, 1 + CFG.FLAP_PACE * D.pace);
+      if (flyAction) flyAction.timeScale = CFG.ANIM_SPEED;
       // the freeze before the breath plays WINDUP_SPEED× faster; the breath itself at FIRE_ANIM_SPEED
       if (fireAction) fireAction.timeScale = CFG.FIRE_ANIM_SPEED * (D.state === 'WINDUP' ? CFG.WINDUP_SPEED : 1);
     }
@@ -1144,12 +1115,12 @@
     function applyTransforms() {
       // the hover bob stays inside the edge limit too
       const sr = safeRect();
-      // + wing-beat lift and drift: visual only, the simulated position stays clean; kept inside the edge limit
-      const ox = D.drift.x, oy = D.bob * Math.sin(simTime * 3.2) * 0.008 * U() + D.lift + D.drift.y;
-      dragonGroup.position.set(clamp(D.x + ox, sr.l, sr.r), clamp(D.y + oy, sr.b, sr.t), 0);
+      // + the wing-beat lift: visual only, the simulated position stays clean; kept inside the edge limit
+      const oy = D.bob * Math.sin(simTime * 3.2) * 0.008 * U() + D.lift;
+      dragonGroup.position.set(D.x, clamp(D.y + oy, sr.b, sr.t), 0);
       dragonGroup.scale.setScalar(dragonSize());
-      dragonGroup.rotation.z = (D.roll + D.drift.roll) * RAD;
-      orientGroup.rotation.set((D.pitch + D.drift.pitch + CFG.PITCH_OFFSET) * RAD, (D.yaw + D.drift.yaw) * RAD, 0);
+      dragonGroup.rotation.z = D.roll * RAD;
+      orientGroup.rotation.set((D.pitch + CFG.PITCH_OFFSET) * RAD, D.yaw * RAD, 0);
     }
 
     // What the dragon covers on screen right now — a side or back view is much
@@ -1518,11 +1489,7 @@
       { key: 'TURN_WEIGHT',     group: 'כיווניות',   label: 'TURN_WEIGHT — משקל בסיבובים: 0 = נצמד ליעד (v5), גבוה = גוף כבד שעובר קצת מעבר ליעד וחוזר', min: 0, max: 1, step: 0.05 },
       { key: 'PITCH_OFFSET',    group: 'כיווניות',   label: 'PITCH_OFFSET — הטיית אף קבועה (°)',                       min: -30, max: 30,  step: 1    },
 
-      { key: 'ARRIVE_GLIDE',    group: 'ALIVE — תנועה חיה (0 = כמו קודם)', label: 'ARRIVE_GLIDE — גולש לתוך נקודה, עובר אותה קצת וחוזר (0 = בולם בדיוק)', min: 0, max: 1, step: 0.05 },
-      { key: 'FLAP_LIFT',       group: 'ALIVE — תנועה חיה (0 = כמו קודם)', label: 'FLAP_LIFT — הגוף מתרומם עם כל משיכת כנף', min: 0, max: 2, step: 0.05 },
-      { key: 'DRIFT',           group: 'ALIVE — תנועה חיה (0 = כמו קודם)', label: 'DRIFT — סטייה איטית ולא קבועה במיקום ובזווית', min: 0, max: 2, step: 0.05 },
-      { key: 'FLAP_PACE',       group: 'ALIVE — תנועה חיה (0 = כמו קודם)', label: 'FLAP_PACE — קצב נפנוף לפי המאמץ: מהר בטיפוס/האצה, לאט בצלילה/גלישה', min: 0, max: 1, step: 0.05 },
-      { key: 'SKIP_HOVER',      group: 'ALIVE — תנועה חיה (0 = כמו קודם)', label: 'SKIP_HOVER — סיכוי להמשיך בלי לעצור בנקודה (כשאין התקפה)', min: 0, max: 1, step: 0.05 },
+      { key: 'FLAP_LIFT',       group: 'ALIVE — תנועה חיה', label: 'FLAP_LIFT — הגוף מתרומם עם כל משיכת כנף (0 = כבוי)', min: 0, max: 2, step: 0.05 },
 
       { key: 'ENV_INTENSITY',   group: 'מראה',       label: 'ENV_INTENSITY — תאורת סביבה/השתקפויות על המודל',         min: 0,   max: 2,   step: 0.05 },
     ];
