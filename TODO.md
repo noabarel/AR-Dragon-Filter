@@ -11,6 +11,9 @@ The live filter is now used on set for shots where the iPhone is visible in hand
 2. Animation smoothness.
 3. The UI layer: the designer's new version, then building it in.
 
+- [ ] **Green box instead of the dragon, in Michal's home-screen app (2026-12-05).** The green box was the placeholder, shown until the ~10 MB model loaded, so the model didn't load (or not yet) in the home-screen app.
+  - [x] **Prod since 2026-12-05:** the placeholder is never drawn. A "טוען את הדרקון… N%" message shows while loading, with a slow-connection hint after 20 s. On failure, the reason shows with a "נסו שוב" button.
+  - [ ] **Ask Michal:** delete the icon, re-add it from Safari at https://dragon-ar-prod.netlify.app, and send a screenshot if the error message shows. The real fix for a weak connection on set is offline mode.
 - [x] **Full screen on iPhone** (`filter-v5`): home-screen web app, verified on the phone 2026-11-28.
 - [ ] **Camera permission on every launch:** iOS asks again each time the home-screen app opens. This is an iOS limitation for web apps. Look into mitigations (e.g. keep the app open between takes; remember the chosen camera so only the system prompt remains).
 - [ ] **Which back lens the browser picks:** `facingMode: 'environment'` lets the browser choose.

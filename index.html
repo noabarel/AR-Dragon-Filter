@@ -56,6 +56,21 @@
     }
     #status[hidden] { display: none; }
 
+    #model-status {
+      position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%);
+      z-index: 4; max-width: min(320px, 84vw); padding: 14px 18px; border-radius: 14px;
+      background: rgba(10, 10, 16, 0.62); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+      color: #fff; font-family: Inter, system-ui, Arial, sans-serif; font-size: 15px; line-height: 1.4;
+      text-align: center; direction: rtl; pointer-events: none;
+    }
+    #model-status[hidden] { display: none; }
+    #model-status small { display: block; margin-top: 6px; font-size: 12px; opacity: 0.75; direction: ltr; word-break: break-word; }
+    #model-retry {
+      pointer-events: auto; margin-top: 10px; padding: 9px 18px; font-size: 15px; color: #fff;
+      background: rgba(255, 255, 255, 0.16); border: 1px solid rgba(255, 255, 255, 0.4); border-radius: 10px; cursor: pointer;
+    }
+    #model-retry[hidden] { display: none; }
+
     #cam-picker {
       position: absolute;
       inset: 0;
@@ -257,6 +272,12 @@
   <!-- ===== end FAKE UI OVERLAY markup ===== -->
 
   <div id="status" hidden>טוען...</div>
+
+  <!-- while the dragon model downloads (~10 MB), and if it fails: a message + retry (prod too) -->
+  <div id="model-status" hidden>
+    <div id="model-status-text"></div>
+    <button id="model-retry" hidden>נסו שוב</button>
+  </div>
 
   <!-- visible from the first paint (the module script below loads from a CDN); startCamera() hides it -->
   <div id="cam-picker">
@@ -588,7 +609,10 @@
     orientGroup.rotation.order = 'YXZ';
     dragonGroup.add(orientGroup);
 
+    // Stands in for the model's size and edge measurements until it loads. Never drawn: on a phone
+    // it showed as a green box when the model was slow or failed (the loading message covers that).
     const placeholder = new THREE.Mesh(new THREE.BoxGeometry(1, 0.5, 1), new THREE.MeshBasicMaterial({ color: 0x44ff22 }));
+    placeholder.visible = false;
     orientGroup.add(placeholder);
 
     // The box whose 8 corners are projected each frame to measure the dragon's
@@ -607,9 +631,30 @@
     const modelMaterials = [];
     const skinnedMeshes = [];      // their animated vertices give the dragon's exact on-screen outline
 
+    // ── Loading the dragon: progress, a slow-connection hint, and an error with a retry ──
+    const modelStatus = document.getElementById('model-status');
+    const modelStatusText = document.getElementById('model-status-text');
+    const modelRetry = document.getElementById('model-retry');
+    let modelLoaded = false, modelSlowTimer = 0;
+    function showModelStatus(html, retry = false) {
+      modelStatusText.innerHTML = html;
+      modelRetry.hidden = !retry;
+      modelStatus.hidden = false;
+    }
+    modelRetry.addEventListener('click', (e) => { e.stopPropagation(); loadDragon(); });
+
+    function loadDragon() {
+    showModelStatus('טוען את הדרקון…');
+    clearTimeout(modelSlowTimer);
+    modelSlowTimer = setTimeout(() => {
+      if (!modelLoaded && modelRetry.hidden) showModelStatus(modelStatusText.innerHTML + '<small>הטעינה לוקחת זמן — כדאי לבדוק את החיבור לאינטרנט</small>');
+    }, 20000);
     new GLTFLoader().load(
       '3DAssets/dragon_animated/dragon_animated.glb',
       (gltf) => {
+        modelLoaded = true;
+        clearTimeout(modelSlowTimer);
+        modelStatus.hidden = true;
         modelRoot = gltf.scene;
         mixer = new THREE.AnimationMixer(modelRoot);
 
@@ -675,9 +720,21 @@
         updateFrameSlider(); // clip duration is now known
         renderTuningValues();
       },
-      undefined,
-      (err) => console.error('Dragon model failed to load, using placeholder box', err)
+      (xhr) => {
+        if (modelLoaded || !modelRetry.hidden) return;
+        const pct = xhr.total ? Math.round(100 * xhr.loaded / xhr.total) : null;
+        const slow = modelStatusText.querySelector('small');
+        modelStatusText.innerHTML = `טוען את הדרקון… ${pct !== null ? pct + '%' : Math.round(xhr.loaded / 1e6) + 'MB'}` + (slow ? slow.outerHTML : '');
+      },
+      (err) => {
+        console.error('Dragon model failed to load', err);
+        clearTimeout(modelSlowTimer);
+        const why = !navigator.onLine ? 'אין חיבור לאינטרנט' : String((err && (err.message || err.type)) || err);
+        showModelStatus(`הדרקון לא נטען<small>${why.replace(/[<>&]/g, '')}</small>`, true);
+      }
     );
+    }
+    loadDragon();
 
     // Crossfades between the two clips instead of cutting; `to` restarts from frame 0.
     function crossfade(from, to) {
