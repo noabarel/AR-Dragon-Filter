@@ -132,7 +132,15 @@
       left: calc(10px + env(safe-area-inset-left));
       width: 290px;
       max-height: calc(100vh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+      /* dvh: the height actually visible — in Safari with its toolbar, 100vh runs past the bottom */
+      max-height: calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
       overflow-y: auto;
+      /* the panel takes touches so it scrolls (by finger and by mouse wheel); a tap on it doesn't
+         toggle the panel — the click handler ignores taps inside its rectangle */
+      pointer-events: auto;
+      touch-action: pan-y;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
       background: rgba(0, 0, 0, 0.75);
       border: 1px solid rgba(255, 255, 255, 0.15);
       border-radius: 6px;
@@ -142,7 +150,6 @@
       line-height: 1.55;
       padding: 10px;
       z-index: 5;
-      pointer-events: none;
       direction: ltr;
       text-align: left;
     }
@@ -1722,8 +1729,8 @@
     // A tap anywhere on the screen toggles the panel too (no keyboard on a phone) —
     // except taps on the panel itself, or a drag that began there (a slider
     // released outside it), or while the camera picker covers the screen.
-    // The panel is pointer-events:none apart from its controls, so a tap on its
-    // plain text lands on the canvas: check the panel's rectangle as well as the target.
+    // The panel takes touches (so it can scroll); a tap or a scroll-drag that starts on it never
+    // toggles it. The rectangle check stays as a safety net for taps right at its edge.
     let pressStartedInPanel = false;
     const inPanel = (e) => {
       if (e.target.closest('#debug-panel')) return true;
